@@ -27,11 +27,11 @@ namespace {
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
 static constexpr uint16_t kStoreVersion = 2u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.1";
+static constexpr const char *kPackVersion = "0.2.2";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 3315404420u;
+static constexpr uint32_t kPackCrc = 3505328221u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -66,9 +66,7 @@ static const char *const kUnits[P_COUNT] = {
     "s", "", "", "dB", "%", "", "ms", "ms", "", "", "", "ms", "",
 };
 static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
-static const char *const kFadeChoices[13] = {
-    "OFF", "DECAY 3", "DECAY 2", "DECAY 1", "BUILD 1", "BUILD 2", "BUILD 3",
-    "EDGE UP 1", "EDGE UP 2", "EDGE UP 3", "EDGE DN 3", "EDGE DN 2", "EDGE DN 1"};
+static const char *const kFadeChoices[5] = {"OFF", "DECAY", "BUILD", "EDGE UP", "EDGE DN"};
 static const char *const kCharChoices[5] = {"TAPE", "CLEAN", "ANALOG", "PITCH+", "PITCH-"};
 static const char *const kTypeChoices[6] = {"ROOM", "HALL", "PLATE", "SPRING", "CLOUD", "SHIMMER"};
 
@@ -240,8 +238,10 @@ static void sync_all_dsp(AppState &s)
     for (uint32_t i = 0; i < P_COUNT; ++i) {
         if (i == P_FADE) continue;
         if (i == P_RECORD_MODE) {
+            static const float kFadeKnob[5] = {0.0f, 16.0f, 40.0f, 64.0f, 88.0f};
+            const int fadeSel = (int)(s.store.values[P_FADE] + 0.5f);
             s.fx.param(s.handle, 1u,
-                       s.store.values[P_FADE] * 2.0f +
+                       kFadeKnob[fadeSel < 0 ? 0 : fadeSel > 4 ? 4 : fadeSel] * 2.0f +
                            s.store.values[P_RECORD_MODE]);
         } else {
             s.fx.param(s.handle, i < P_FADE ? i : i - 1u, s.store.values[i]);
@@ -336,7 +336,7 @@ static bool is_toggle(uint32_t param)
 
 static bool is_choice(uint32_t param)
 {
-    return param == P_RECORD_MODE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
+    return param == P_RECORD_MODE || param == P_FADE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
 }
 
 static void apply_turn(AppState &s, uint32_t param, int32_t detents)
@@ -442,24 +442,6 @@ static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t 
                    cy - scale_q14(9, cos_deg(a)), ink(m, COL_CYAN));
     char num[16];
     const float v = s.store.values[param];
-    if (param == P_FADE) {
-        const int32_t knob = (int32_t)(v + 0.5f);
-        const char *type = "OFF";
-        int32_t pct = 0;
-        if (knob > 4 && knob <= 28) { type = "DECAY"; pct = 100 - (knob - 5) * 95 / 23; }
-        else if (knob > 28 && knob <= 52) { type = "BUILD"; pct = 5 + (knob - 29) * 95 / 23; }
-        else if (knob > 52 && knob <= 76) { type = "EDGE UP"; pct = 5 + (knob - 53) * 95 / 23; }
-        else if (knob > 76) { type = "EDGE DN"; pct = 100 - (knob - 77) * 95 / 23; }
-        if (knob <= 4) {
-            s.p->format(num, sizeof(num), "OFF");
-        } else {
-            s.p->format(num, sizeof(num), "%s %d%%", type, pct);
-        }
-        text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
-        const uint32_t fsc = text_w(1, num) <= 76 ? 1 : 1;
-        text_c(ui, cx, cy + 18, fsc, m == Rest ? COL_INK : line, num);
-        return;
-    }
     if (param == P_RECORD_TIME) {
         const int32_t whole = (int32_t)v;
         const int32_t tenth = (int32_t)((v - (float)whole) * 10.0f + 0.5f);
@@ -502,7 +484,7 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
                                  : param == P_DELAY_CHAR ? kCharChoices
                                                          : kTypeChoices;
     const int32_t count = param == P_RECORD_MODE ? 2
-                          : param == P_FADE ? 13
+                          : param == P_FADE ? 5
                           : param == P_DELAY_CHAR ? 5 : 6;
     const uint16_t line = ink(m, COL_INK);
     const int32_t top = cy - 12;
