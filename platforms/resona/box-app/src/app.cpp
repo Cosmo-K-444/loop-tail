@@ -27,11 +27,11 @@ namespace {
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
 static constexpr uint16_t kStoreVersion = 2u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.2";
+static constexpr const char *kPackVersion = "0.2.3";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 3505328221u;
+static constexpr uint32_t kPackCrc = 232907047u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -53,13 +53,13 @@ enum Param : uint32_t {
 
 static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 80.0f, 0.0f, 50.0f,
                                         200.0f, 1.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
-static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 0.0f, 20.0f,
+static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 0.0f, 1.0f,
                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 12.0f, 1000.0f,
-                                        3000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
+static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 4.0f, 200.0f,
+                                        10000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
 static const char *const kNames[P_COUNT] = {
     "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "LOOP LEVEL", "FADE",
-    "DELAY TIME", "DELAY TAIL", "DELAY", "DELAY CHAR",
+    "DELAY TIME", "TAIL", "DELAY", "DELAY CHAR",
     "REVERB TYPE", "REVERB TAIL", "REVERB",
 };
 static const char *const kUnits[P_COUNT] = {
@@ -345,17 +345,12 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
         if (detents != 0) set_param(s, param, detents > 0 ? 1.0f : 0.0f);
         return;
     }
-    float step;
-    if (is_choice(param) || param == P_LOOP_COUNT) {
-        step = 1.0f;
-    } else if (param == P_RECORD_TIME) {
-        step = 0.1f;
-    } else if (param == P_THRESHOLD || param == P_FADE) {
-        step = 1.0f;
-    } else {
-        step = (kMax[param] - kMin[param]) * 0.02f;
-    }
-    set_param(s, param, s.store.values[param] + step * (float)detents);
+    // One click, one step: ignore the raw detent count.
+    static constexpr float kStep[P_COUNT] = {
+        0.1f, 1.0f, 1.0f, 1.0f, 2.0f, 1.0f, 5.0f,
+        100.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f};
+    const float dir = detents > 0 ? 1.0f : -1.0f;
+    set_param(s, param, s.store.values[param] + kStep[param] * dir);
 }
 
 static void apply_press(AppState &s, uint32_t param)

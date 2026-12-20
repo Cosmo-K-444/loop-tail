@@ -45,8 +45,8 @@ LOOP page:
 
 DELAY page:
 
-7. DELAY TIME — 20 to 1,000 ms, default 50. Gap between repeats.
-8. DELAY TAIL — 0 to 3,000 ms, default 200. Total delay ending length. Zero is off.
+7. DELAY TIME — 1 to 200 ms, default 50. Gap between repeats.
+8. TAIL — 0 to 10,000 ms, default 200. Total delay ending length. Zero is off.
 9. DELAY toggle — on/off, settings remembered.
 10. DELAY CHARACTER — selector, four options. Default TAPE.
    - TAPE: repeats darken each time.
@@ -146,7 +146,7 @@ Typical delay pedal time ranges, checked 20 Dec 2026:
 - Analog: MXR Carbon Copy 20–600 ms; Deluxe 40–1,200 ms.
 - Digital: TC Electronic Flashback 2, 20–7,000 ms; Boss DD-8 up to 10 seconds.
 - Musical use: 20–80 ms slapback and thickening; 600–800 ms and beyond, broad ambient repeats.
-- Plain distinction: a typical pedal's time knob sets the gap between repeats. DELAY TIME does the same job. DELAY TAIL sets the total ending length directly.
+- Plain distinction: a typical pedal's time knob sets the gap between repeats. DELAY TIME does the same job. TAIL sets the total ending length directly.
 
 Typical reverb decay, checked 20 Dec 2026:
 

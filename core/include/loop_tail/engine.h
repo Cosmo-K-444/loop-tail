@@ -20,8 +20,8 @@ struct Params {
     LoopFade loopFade = LoopFade::Off;
     float loopFadeAmount = 0.0f;      // 0 .. 1, strength within the type
 
-    float delayTimeMs = 50.0f;        // 20 .. 1000
-    float delayTailMs = 200.0f;       // 0 .. 3000, zero is off
+    float delayTimeMs = 50.0f;        // 1 .. 200
+    float delayTailMs = 200.0f;       // 0 .. 10000, zero is off
     bool delayOn = true;
     DelayCharacter delayCharacter = DelayCharacter::Tape;
     bool pitchUp = true;              // active only in Pitch character

@@ -126,8 +126,8 @@ void Engine::setParams(const Params& p) {
     q.loopCount = ltMin(16, ltMax(1, q.loopCount));
     q.thresholdDb = clampf(q.thresholdDb, -60.0f, -6.0f);
     q.loopLevelPercent = clampf(q.loopLevelPercent, 0.0f, 100.0f);
-    q.delayTimeMs = clampf(q.delayTimeMs, 20.0f, 1000.0f);
-    q.delayTailMs = clampf(q.delayTailMs, 0.0f, 3000.0f);
+    q.delayTimeMs = clampf(q.delayTimeMs, 1.0f, 200.0f);
+    q.delayTailMs = clampf(q.delayTailMs, 0.0f, 10000.0f);
     TailRange range = reverbTailRange(q.reverbType);
     q.reverbTailMs = clampf(q.reverbTailMs, range.minMs, range.maxMs);
     bool typeChanged = q.reverbType != params_.reverbType;
@@ -238,6 +238,13 @@ void Engine::finishRecording(Layer& layer) {
     layer.pos = 0;
     layer.loopsDone = 0;
     layer.state = 1;
+    if (params_.delayCharacter == DelayCharacter::Pitch) {
+        pitchRatio_ = params_.pitchUp ? 1.0594631f : 0.9438743f;
+        float ds = params_.delayTimeMs * 0.001f * sampleRate_;
+        delayReadPos_ = static_cast<float>(delayWrite_) - ds;
+        while (delayReadPos_ < 0.0f)
+            delayReadPos_ += static_cast<float>(delayCapacity_);
+    }
 }
 
 void Engine::retuneReverb() {
@@ -316,6 +323,7 @@ float Engine::processDelay(float input) {
             int p1 = (p0 + 1) % delayCapacity_;
             float pf = delayReadPos_ - ltFloor(delayReadPos_);
             recirc = delayLine_[p0] * (1.0f - pf) + delayLine_[p1] * pf;
+            delayed = recirc;
             break;
         }
         case DelayCharacter::Clean:
@@ -572,9 +580,9 @@ void Engine::process(const float* in, float* out, int n) {
         float delayOut = 0.0f;
         float reverbOut = 0.0f;
         if (params_.delayOn && params_.delayTailMs > 0.0f)
-            delayOut = processDelay(tailFeed);
+            delayOut = processDelay(layerSum + tailFeed);
         if (params_.reverbOn && params_.reverbTailMs > 0.0f)
-            reverbOut = processReverb(tailFeed);
+            reverbOut = processReverb(layerSum + tailFeed);
 
         {
             float mixed = dry + layerSum + (delayOut + reverbOut) * loopGain;
