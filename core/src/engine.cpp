@@ -1,16 +1,49 @@
 #include "../include/loop_tail/engine.h"
 
-#include <math.h>
-#include <string.h>
 
 namespace loop_tail {
 namespace {
+
+// Own math helpers: the core stays platform-free and some device
+// toolchains ship no C library headers. Accuracy is ample for gains,
+// envelopes and a wobble oscillator.
+float ltFabs(float v) { return v < 0.0f ? -v : v; }
+float ltFloor(float v) {
+    long i = (long)v;
+    return (float)i > v ? (float)(i - 1) : (float)i;
+}
+float ltFmod(float a, float b) { return a - b * ltFloor(a / b); }
+float ltExp(float x) {
+    if (x < -30.0f) return 0.0f;
+    if (x > 30.0f) x = 30.0f;
+    float k = ltFloor(x * 1.44269504f + 0.5f);
+    float r = x - k * 0.69314718f;
+    float poly = 1.0f + r * (1.0f + r * (0.5f + r * (0.16666667f +
+                 r * (0.04166667f + r * 0.00833333f))));
+    float scale = 1.0f;
+    long n = (long)k;
+    while (n > 0) { scale *= 2.0f; --n; }
+    while (n < 0) { scale *= 0.5f; ++n; }
+    return poly * scale;
+}
+float ltPow10(float x) { return ltExp(x * 2.30258509f); }
+float ltSin(float x) {
+    x = ltFmod(x, 6.28318531f);
+    if (x > 3.14159265f) x -= 6.28318531f;
+    if (x < -3.14159265f) x += 6.28318531f;
+    float x2 = x * x;
+    return x * (1.0f - x2 * (0.16666667f - x2 * (0.00833333f - x2 * 0.00019841f)));
+}
+void ltClear(void* dst, size_t bytes) {
+    unsigned char* p = (unsigned char*)dst;
+    for (size_t i = 0; i < bytes; ++i) p[i] = 0;
+}
 
 template <typename T> T ltMin(T a, T b) { return a < b ? a : b; }
 template <typename T> T ltMax(T a, T b) { return a > b ? a : b; }
 float clampf(float v, float lo, float hi) { return ltMin(hi, ltMax(lo, v)); }
 
-float dbToGain(float db) { return powf(10.0f, db / 20.0f); }
+float dbToGain(float db) { return ltPow10(db / 20.0f); }
 
 int16_t toPool(float v) {
     return static_cast<int16_t>(clampf(v, -1.0f, 1.0f) * 32767.0f);
@@ -21,7 +54,7 @@ float fromPool(int16_t v) { return static_cast<float>(v) / 32767.0f; }
 // given one recirculation every periodSeconds.
 float decayGain(float periodSeconds, float tailSeconds) {
     if (tailSeconds <= 0.001f) return 0.0f;
-    float g = powf(10.0f, -3.0f * periodSeconds / tailSeconds);
+    float g = ltPow10(-3.0f * periodSeconds / tailSeconds);
     return clampf(g, 0.0f, 0.98f);
 }
 
@@ -44,20 +77,20 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
     sampleRate_ = sampleRate;
     pool_ = pool;
     poolSamples_ = static_cast<size_t>(poolSeconds * sampleRate);
-    memset(pool_, 0, poolSamples_ * sizeof(int16_t));
+    ltClear(pool_, poolSamples_ * sizeof(int16_t));
     regionCount_ = 1;
     regions_[0] = {0, poolSamples_, false};
     for (auto& layer : layers_) layer = Layer{};
     envelope_ = 0.0f;
     armed_ = true;
     preWrite_ = 0;
-    memset(preBuffer_, 0, sizeof(preBuffer_));
+    ltClear(preBuffer_, sizeof(preBuffer_));
     sampleClock_ = 0;
 
     delayCapacity_ = ltMin(kDelayMaxSamples,
                                static_cast<int>(sampleRate_ * 1.05f));
     delayLine_ = delayStorage_;
-    memset(delayStorage_, 0, sizeof(delayStorage_));
+    ltClear(delayStorage_, sizeof(delayStorage_));
     delayWrite_ = 0;
     delayReadPos_ = 0.0f;
     delayFilterState_ = 0.0f;
@@ -65,8 +98,8 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
     pitchRatio_ = 1.0f;
     wobblePhase_ = 0.0f;
 
-    memset(reverbStorage_, 0, sizeof(reverbStorage_));
-    memset(shimmerBuf_, 0, sizeof(shimmerBuf_));
+    ltClear(reverbStorage_, sizeof(reverbStorage_));
+    ltClear(shimmerBuf_, sizeof(shimmerBuf_));
     shimmerWrite_ = 0;
     shimmerRead_ = 0.0f;
     shimmerState_ = 0.0f;
@@ -224,7 +257,7 @@ void Engine::retuneReverb() {
         allpasses_[i] = {reverbStorage_ + at, size, 0};
         at += static_cast<size_t>(size);
     }
-    memset(reverbStorage_, 0, sizeof(reverbStorage_));
+    ltClear(reverbStorage_, sizeof(reverbStorage_));
     cloudRamp_ = 0.0f;
 }
 
@@ -236,12 +269,12 @@ float Engine::processDelay(float input) {
     if (params_.delayCharacter == DelayCharacter::Analog) {
         wobblePhase_ += 2.0f * 3.14159265f * 0.6f / sampleRate_;
         if (wobblePhase_ > 2.0f * 3.14159265f) wobblePhase_ -= 2.0f * 3.14159265f;
-        readPos += sinf(wobblePhase_) * 0.0015f * sampleRate_;
+        readPos += ltSin(wobblePhase_) * 0.0015f * sampleRate_;
     }
     while (readPos < 0.0f) readPos += static_cast<float>(delayCapacity_);
     int i0 = static_cast<int>(readPos) % delayCapacity_;
     int i1 = (i0 + 1) % delayCapacity_;
-    float frac = readPos - floorf(readPos);
+    float frac = readPos - ltFloor(readPos);
     float delayed = delayLine_[i0] * (1.0f - frac) + delayLine_[i1] * frac;
 
     float tailSeconds = params_.delayTailMs * 0.001f;
@@ -262,14 +295,14 @@ float Engine::processDelay(float input) {
             // speed move together, one step further each repeat.
             float step = params_.pitchUp ? 1.0594631f : 0.9438743f;
             float period = delaySamples;
-            float phase = fmodf(static_cast<float>(sampleClock_), period);
+            float phase = ltFmod(static_cast<float>(sampleClock_), period);
             if (phase < 1.0f) pitchRatio_ = clampf(pitchRatio_ * step, 0.25f, 4.0f);
             delayReadPos_ += pitchRatio_;
             while (delayReadPos_ >= static_cast<float>(delayCapacity_))
                 delayReadPos_ -= static_cast<float>(delayCapacity_);
             int p0 = static_cast<int>(delayReadPos_) % delayCapacity_;
             int p1 = (p0 + 1) % delayCapacity_;
-            float pf = delayReadPos_ - floorf(delayReadPos_);
+            float pf = delayReadPos_ - ltFloor(delayReadPos_);
             recirc = delayLine_[p0] * (1.0f - pf) + delayLine_[p1] * pf;
             break;
         }
@@ -322,7 +355,7 @@ float Engine::processReverb(float input) {
         while (shimmerRead_ >= 4096.0f) shimmerRead_ -= 4096.0f;
         int p0 = static_cast<int>(shimmerRead_) & 4095;
         int p1 = (p0 + 1) & 4095;
-        float pf = shimmerRead_ - floorf(shimmerRead_);
+        float pf = shimmerRead_ - ltFloor(shimmerRead_);
         float up = shimmerBuf_[p0] * (1.0f - pf) + shimmerBuf_[p1] * pf;
         feed = clampf(feed + up * 0.15f, -1.5f, 1.5f);
     }
@@ -365,8 +398,8 @@ float Engine::processReverb(float input) {
 void Engine::process(const float* in, float* out, int n) {
     const float threshold = dbToGain(params_.thresholdDb);
     const float loopGain = params_.loopLevelPercent * 0.01f;
-    const float envAttack = 1.0f - expf(-1.0f / (0.001f * sampleRate_));
-    const float envRelease = 1.0f - expf(-1.0f / (0.050f * sampleRate_));
+    const float envAttack = 1.0f - ltExp(-1.0f / (0.001f * sampleRate_));
+    const float envRelease = 1.0f - ltExp(-1.0f / (0.050f * sampleRate_));
     const int autoGapSamples = static_cast<int>(0.150f * sampleRate_);
     const size_t autoMinSamples =
         static_cast<size_t>(0.2f * sampleRate_);
@@ -377,7 +410,7 @@ void Engine::process(const float* in, float* out, int n) {
         preBuffer_[preWrite_] = dry;
         preWrite_ = (preWrite_ + 1) & (kPreBufferSamples - 1);
 
-        float level = fabsf(dry);
+        float level = ltFabs(dry);
         float coeff = level > envelope_ ? envAttack : envRelease;
         envelope_ += coeff * (level - envelope_);
         if (envelope_ < threshold * 0.5f) armed_ = true;
