@@ -42,6 +42,18 @@ void ltClear(void* dst, size_t bytes) {
 template <typename T> T ltMin(T a, T b) { return a < b ? a : b; }
 template <typename T> T ltMax(T a, T b) { return a > b ? a : b; }
 float clampf(float v, float lo, float hi) { return ltMin(hi, ltMax(lo, v)); }
+float snapRecordTime(float v) {
+    if (!(v >= -1.0e30f && v <= 1.0e30f)) return 2.0f;
+    int tenths = (int)(clampf(v, 0.5f, 8.0f) * 10.0f + 0.5f);
+    return clampf((float)tenths * 0.1f, 0.5f, 8.0f);
+}
+float snapOctave(float v) {
+    static const float steps[7] = {-12.0f,-7.0f,-5.0f,0.0f,5.0f,7.0f,12.0f};
+    if (!(v >= -1.0e30f && v <= 1.0e30f)) return 12.0f;
+    float best=steps[0], dist=ltFabs(v-best);
+    for(int i=1;i<7;++i){float d=ltFabs(v-steps[i]); if(d<dist){dist=d;best=steps[i];}}
+    return best;
+}
 
 float dbToGain(float db) { return ltPow10(db / 20.0f); }
 
@@ -163,7 +175,7 @@ void Engine::precomputeGains() {
 
 void Engine::setParams(const Params& p) {
     Params q = p;
-    q.recordTimeSeconds = clampf(q.recordTimeSeconds, 0.5f, 8.0f);
+    q.recordTimeSeconds = snapRecordTime(q.recordTimeSeconds);
     q.loopCount = ltMin(16, ltMax(0, q.loopCount));
     q.thresholdDb = clampf(q.thresholdDb, -60.0f, -6.0f);
     q.loopLevelPercent = clampf(q.loopLevelPercent, 0.0f, 100.0f);
@@ -173,6 +185,7 @@ void Engine::setParams(const Params& p) {
     for (int i = 0; i < 4; ++i)
         q.fadeStrength[i] = clampf(q.fadeStrength[i], 0.0f, 1.0f);
     q.delayTimeMs = clampf(q.delayTimeMs, 1.0f, 1000.0f);
+    q.octaveSemitones = snapOctave(q.octaveSemitones);
     q.delayTailMs = clampf(q.delayTailMs, 0.0f, 10000.0f);
     TailRange range = reverbTailRange(q.reverbType);
     q.reverbTailMs = clampf(q.reverbTailMs, range.minMs, range.maxMs);
@@ -299,22 +312,10 @@ void Engine::startLayer() {
 }
 
 void Engine::enterTail(Layer& layer) {
-    float longestTailMs = 0.0f;
-    if (params_.delayOn)
-        longestTailMs = ltMax(longestTailMs, params_.delayTailMs);
-    if (params_.reverbOn)
-        longestTailMs = ltMax(longestTailMs, params_.reverbTailMs);
-    if (longestTailMs > 0.0f) {
-        layer.state = 3;
-        layer.pos = 0;
-        size_t tailSamples = static_cast<size_t>(
-            longestTailMs * 0.001f * sampleRate_);
-        layer.feedRemaining = ltMin(layer.length, tailSamples);
-        layer.feedTotal = ltMax<size_t>(1, layer.feedRemaining);
-    } else {
-        freeRegion(layer.poolOffset);
-        layer.active = false;
-    }
+    // No tail replay: delay and reverb already heard every loop,
+    // so their feedback decays naturally after the last loop.
+    freeRegion(layer.poolOffset);
+    layer.active = false;
     if (params_.delayOn && params_.delayTailMs > 0.0f) {
         delayTailTotal_ = params_.delayTailMs * 0.001f * sampleRate_;
         delayTailRemaining_ = ltMax(delayTailRemaining_, delayTailTotal_);
@@ -403,38 +404,53 @@ float Engine::processDelay(float input) {
             break;
         case DelayCharacter::PitchClimb:
         case DelayCharacter::Pitch: {
-            // Glide is always on: pitch moves smoothly toward its
-            // target. Climb/Drop target is the octave setting; Pitch
-            // adds the octave setting once per repeat.
-            const float octave = clampf(params_.octaveSemitones, -12.0f, 12.0f);
+            // Gentle pitch. PITCH is harmony once: feedback stays
+            // unshifted, so repeats do not shift again each time.
+            // CLIMB/DROP drifts slowly toward the octave over TAIL.
+            // Two crossfaded read heads remove wrap clicks; repeats
+            // are darkened and lower than normal delay repeats.
+            const float octave = snapOctave(params_.octaveSemitones);
             if (!pitchActive_) {
                 pitchActive_ = true;
-                pitchSemis_ = 0.0f;
+                pitchSemis_ = params_.delayCharacter == DelayCharacter::Pitch ? octave : 0.0f;
                 pitchTarget_ = octave;
-                pitchPrevPhase_ = 0.0f;
-                delayReadPos_ = static_cast<float>(delayWrite_) - delaySamples;
-                while (delayReadPos_ < 0.0f)
-                    delayReadPos_ += static_cast<float>(delayCapacity_);
+                pitchDistance_ = delaySamples * 0.75f;
+                pitchFilterState_ = 0.0f;
             }
-            if (params_.delayCharacter == DelayCharacter::PitchClimb) {
-                pitchTarget_ = octave;
+            pitchTarget_ = octave;
+            if (params_.delayCharacter == DelayCharacter::Pitch) {
+                pitchSemis_ = octave;
             } else {
-                float phase = ltFmod(static_cast<float>(sampleClock_), delaySamples);
-                if (phase < pitchPrevPhase_)
-                    pitchTarget_ = clampf(pitchTarget_ + octave, -24.0f, 24.0f);
-                pitchPrevPhase_ = phase;
+                const float tailSamples = ltMax(params_.delayTailMs * 0.001f * sampleRate_, sampleRate_ * 0.1f);
+                pitchSemis_ += (pitchTarget_ - pitchSemis_) / tailSamples;
             }
-            float coeff = clampf(2.0f / delaySamples, 0.0001f, 0.05f);
-            pitchSemis_ += (pitchTarget_ - pitchSemis_) * coeff;
             pitchRatio_ = ltExp(pitchSemis_ * 0.057762265f);
-            delayReadPos_ += pitchRatio_;
-            while (delayReadPos_ >= static_cast<float>(delayCapacity_))
-                delayReadPos_ -= static_cast<float>(delayCapacity_);
-            int p0 = static_cast<int>(delayReadPos_) % delayCapacity_;
-            int p1 = (p0 + 1) % delayCapacity_;
-            float pf = delayReadPos_ - ltFloor(delayReadPos_);
-            recirc = delayLine_[p0] * (1.0f - pf) + delayLine_[p1] * pf;
-            delayed = recirc;
+            // Feedback path: unshifted, darkened.
+            delayFilterState_ += 0.30f * (delayed - delayFilterState_);
+            recirc = delayFilterState_;
+            if (ltFabs(pitchSemis_) < 0.01f) {
+                delayed = recirc * 0.70f;
+            } else {
+                pitchDistance_ -= (pitchRatio_ - 1.0f);
+                while (pitchDistance_ < 0.0f) pitchDistance_ += delaySamples;
+                while (pitchDistance_ >= delaySamples) pitchDistance_ -= delaySamples;
+                float d1 = pitchDistance_;
+                float d2 = d1 + delaySamples * 0.5f;
+                if (d2 >= delaySamples) d2 -= delaySamples;
+                auto readAt = [&](float distance) {
+                    float pos = static_cast<float>(delayWrite_) - distance;
+                    while (pos < 0.0f) pos += static_cast<float>(delayCapacity_);
+                    int a = static_cast<int>(pos) % delayCapacity_;
+                    int b = (a + 1) % delayCapacity_;
+                    float f = pos - ltFloor(pos);
+                    return delayLine_[a] * (1.0f - f) + delayLine_[b] * f;
+                };
+                const float s1 = ltSin(3.14159265f * d1 / delaySamples);
+                const float s2 = ltSin(3.14159265f * d2 / delaySamples);
+                float pitched = readAt(d1) * s1 * s1 + readAt(d2) * s2 * s2;
+                pitchFilterState_ += 0.30f * (pitched - pitchFilterState_);
+                delayed = pitchFilterState_ * 0.70f;
+            }
             break;
         }
         case DelayCharacter::Clean:
@@ -446,6 +462,7 @@ float Engine::processDelay(float input) {
         pitchActive_ = false;
         pitchSemis_ = 0.0f;
         pitchTarget_ = 0.0f;
+        pitchFilterState_ = 0.0f;
     }
 
     float write = clampWet(input + feedback * recirc, 2.0f);
@@ -453,10 +470,8 @@ float Engine::processDelay(float input) {
     delayLine_[delayWrite_] = write;
     delayWrite_ = (delayWrite_ + 1) % delayCapacity_;
 
-    // No output envelope: the old timer envelope snapped to zero on
-    // exact-zero input samples and back to full after expiry, which
-    // clicked. The ending fades through the tail-feed gain and the
-    // feedback decay, both smooth, reaching true silence.
+    // No output envelope: endings decay through feedback, smooth
+    // and reaching true silence.
     if (delayTailRemaining_ > 0.0f) delayTailRemaining_ -= 1.0f;
     return clampWet(delayed, 2.0f);
 }
@@ -536,7 +551,6 @@ void Engine::process(const float* in, float* out, int n) {
         }
 
         float layerSum = 0.0f;
-        float tailFeed = 0.0f;
         for (auto& layer : layers_) {
             if (!layer.active) continue;
             if (layer.state == 0) {
@@ -552,30 +566,6 @@ void Engine::process(const float* in, float* out, int n) {
                     }
                 }
                 if (done) finishRecording(layer);
-            } else if (layer.state == 3) {
-                // Tail feed: play the recording once more into the shared
-                // delay and reverb only, while their tails fade.
-                if (layer.feedRemaining == 0 || layer.pos >= layer.length) {
-                    freeRegion(layer.poolOffset);
-                    layer.active = false;
-                    continue;
-                }
-                {
-                    // Ending fade: the recording feeds delay and reverb
-                    // while fading smoothly to zero over the whole
-                    // feed, so the ending reaches true silence with
-                    // no cut. The last 10 ms ramp is inside this curve.
-                    const float t = clampf(
-                        static_cast<float>(layer.feedRemaining) /
-                            static_cast<float>(layer.feedTotal),
-                        0.0f, 1.0f);
-                    const float sv = ltSin(1.57079633f * t);
-                    const float feedGain = sv * sv;
-                    tailFeed += fromPool(pool_[layer.poolOffset + layer.pos]) *
-                                loopGain * feedGain;
-                }
-                ++layer.pos;
-                --layer.feedRemaining;
             } else {
                 if (layer.length == 0) {
                     freeRegion(layer.poolOffset);
@@ -648,7 +638,7 @@ void Engine::process(const float* in, float* out, int n) {
         // Automatic level by layer count: one layer full, two about
         // 70 percent each, four about 50 percent each. Smoothed over
         // about 20 ms so level changes do not click. Live dry playing
-        // stays full level; loops, tail feed and wet take the gain.
+        // stays full level; loops and wet take the gain.
         {
             int sounding = 0;
             for (const auto& layer : layers_)
@@ -666,7 +656,7 @@ void Engine::process(const float* in, float* out, int n) {
             layerGain_ += (target - layerGain_) *
                           (1.0f / (0.020f * sampleRate_));
         }
-        const float wetFeed = dry + (layerSum + tailFeed) * layerGain_;
+        const float wetFeed = dry + layerSum * layerGain_;
         // Delay and reverb toggles fade wet off and on over 50 ms.
         const float fadeStep = 1.0f / (0.050f * sampleRate_);
         const float delayTarget =

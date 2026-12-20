@@ -211,7 +211,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.3.3",
+    "org.looptail.resona", "Loop+Tail", "0.3.4",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

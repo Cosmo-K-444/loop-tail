@@ -88,11 +88,11 @@ const char *const *choices_for(uint32_t param, int32_t &count)
     }
 }
 
-constexpr uint16_t kBrightYellow = 0xFFE0u;  // RGB565 bright yellow
-constexpr uint16_t kBrightYellowDim = 0x4200u;
+constexpr uint16_t kBrightBlue = 0x055Fu;  // RGB565 bright blue
+constexpr uint16_t kBrightBlueDim = 0x014Du;
 uint16_t ink_mode(resona::ui::Mode m, uint16_t rest)
 {
-    return m == resona::ui::Rest ? rest : kBrightYellow;
+    return m == resona::ui::Rest ? rest : kBrightBlue;
 }
 
 resona::ui::Mode cell_mode(const Screen &s, uint32_t param)
@@ -110,12 +110,12 @@ void draw_arc_knob(const resona_ui *ui, int32_t cx, int32_t cy,
     const int32_t lit = shown > 0 ? (shown * 10 + 500) / 1000 + 1 : 0;
     resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, 11, 2, col::GRID);
     resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, (uint32_t)lit, 2,
-                   ink_mode(m, kBrightYellow));
+                   ink_mode(m, kBrightBlue));
     resona_ui_ellipse(ui, cx, cy, 11, 11, line);
     const int32_t a = 225 + 270 * shown / 1000;
     const int32_t px = cx + detail::scale(9, detail::sin_deg(a));
     const int32_t py = cy - detail::scale(9, detail::cos_deg(a));
-    resona_ui_line(ui, cx, cy, px, py, ink_mode(m, kBrightYellow));
+    resona_ui_line(ui, cx, cy, px, py, ink_mode(m, kBrightBlue));
 
     char num[20];
     char name[24];
@@ -147,10 +147,10 @@ void draw_switch(const resona_ui *ui, int32_t cx, int32_t cy, bool on,
     using namespace resona::ui;
     const uint16_t line = ink_mode(m, on ? col::INK : col::MUTED);
     resona_ui_frame(ui, cx - 18, cy - 6, 36, 12, 1, line);
-    if (on) ui->rect(ui->ctx, cx - 17, cy - 5, 34, 10, kBrightYellowDim);
+    if (on) ui->rect(ui->ctx, cx - 17, cy - 5, 34, 10, kBrightBlueDim);
     ui->rect(ui->ctx, on ? cx + 6 : cx - 18, cy - 6, 12, 12, line);
     detail::text_c(ui, cx, cy - 22, 1, m == Rest ? col::MUTED : line, name);
-    detail::text_c(ui, cx, cy + 18, 1, on ? kBrightYellow : col::MUTED,
+    detail::text_c(ui, cx, cy + 18, 1, on ? kBrightBlue : col::MUTED,
                    on ? "ON" : "OFF");
 }
 
@@ -169,7 +169,7 @@ void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy, int32_t choice,
     for (int32_t i = 0; i < count; ++i) {
         const int32_t x = cx - total / 2 + i * (segW + gap);
         if (i == choice) {
-            ui->rect(ui->ctx, x, top, segW, 10, ink_mode(m, kBrightYellow));
+            ui->rect(ui->ctx, x, top, segW, 10, ink_mode(m, kBrightBlue));
         } else {
             resona_ui_frame(ui, x, top, segW, 10, 1, col::GRID);
         }
@@ -216,6 +216,7 @@ void screen_init(Screen &s, const char *title)
             if (kParams[i].min > 0.0f && kParams[i].max >= 20.0f * kParams[i].min)
                 s.knob[ks].log_scale();
             if (i == P_LOOP_COUNT) s.knob[ks].step(1.0f);
+            if (i == P_RECORD_TIME) s.knob[ks].step(0.1f);
             s.form.add(&s.knob[ks], c->page);
         } else if (ts >= 0) {
             s.toggle[ts].init(x - 6, y, kParams[i].name, kParams[i].def >= 0.5f);
@@ -255,6 +256,16 @@ void screen_set(Screen &s, uint32_t index, float value)
         float oct = 0.0f, a = 0.0f, b = 0.0f;
         fold::decode_octave(value, oct, a, b);
         value = oct;
+    }
+    if (index == P_RECORD_TIME) {
+        if (!(value >= -1.0e30f && value <= 1.0e30f)) value = 2.0f;
+        int tenths = (int)((value < 0.5f ? 0.5f : value > 8.0f ? 8.0f : value) * 10.0f + 0.5f);
+        value = (float)tenths * 0.1f;
+    } else if (index == P_OCTAVE) {
+        static const float steps[7] = {-12.0f,-7.0f,-5.0f,0.0f,5.0f,7.0f,12.0f};
+        float best = steps[0], dist = value > best ? value - best : best - value;
+        for (int i = 1; i < 7; ++i) { float d = value > steps[i] ? value - steps[i] : steps[i] - value; if (d < dist) { dist = d; best = steps[i]; } }
+        value = best;
     }
     const int ks = knob_slot(index);
     const int ts = toggle_slot(index);
@@ -365,7 +376,20 @@ float screen_value(const Screen &s, uint32_t index)
     const int ks = knob_slot(index);
     const int ts = toggle_slot(index);
     const int cs = choice_slot(index);
-    if (ks >= 0) return s.knob[ks].value();
+    if (ks >= 0) {
+        float value = s.knob[ks].value();
+        if (index == P_RECORD_TIME) {
+            if (!(value >= -1.0e30f && value <= 1.0e30f)) value = 2.0f;
+            int tenths = (int)((value < 0.5f ? 0.5f : value > 8.0f ? 8.0f : value) * 10.0f + 0.5f);
+            value = (float)tenths * 0.1f;
+        } else if (index == P_OCTAVE) {
+            static const float steps[7] = {-12.0f,-7.0f,-5.0f,0.0f,5.0f,7.0f,12.0f};
+            float best = steps[0], dist = value > best ? value - best : best - value;
+            for (int i = 1; i < 7; ++i) { float d = value > steps[i] ? value - steps[i] : steps[i] - value; if (d < dist) { dist = d; best = steps[i]; } }
+            value = best;
+        }
+        return value;
+    }
     if (ts >= 0) return s.toggle[ts].value();
     if (cs >= 0) return s.choice[cs].value();
     return 0.0f;

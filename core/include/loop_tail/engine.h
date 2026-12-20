@@ -20,11 +20,11 @@ struct Params {
     LoopFade loopFade = LoopFade::Off;
     float loopFadeAmount = 0.0f;      // 0 .. 1, strength within the type
 
-    float delayTimeMs = 50.0f;        // 1 .. 1000
+    float delayTimeMs = 400.0f;        // 1 .. 1000
     float delayTailMs = 200.0f;       // 0 .. 10000, zero is off
     bool delayOn = true;
     DelayCharacter delayCharacter = DelayCharacter::Tape;
-    float octaveSemitones = 0.0f;     // -12 .. 12, pitch characters only
+    float octaveSemitones = 12.0f;    // musical steps, pitch characters only
 
     ReverbType reverbType = ReverbType::Hall;
     float reverbTailMs = 1000.0f;     // range follows type, zero is off
@@ -83,7 +83,7 @@ public:
 private:
     struct Layer {
         bool active = false;
-        int state = 0;  // 0 recording, 1 looping, 2 early fade, 3 tail feed
+        int state = 0;  // 0 recording, 1 looping, 2 early fade
         size_t poolOffset = 0;
         size_t capacity = 0;   // samples reserved in pool
         size_t length = 0;     // recorded samples
@@ -93,8 +93,6 @@ private:
         float fadeStep = 0.0f;
         uint64_t bornAt = 0;
         int quietSamples = 0;       // auto mode gap tracking
-        size_t feedRemaining = 0;  // tail feed samples left
-        size_t feedTotal = 1;      // tail feed samples at start
     };
 
     struct Region { size_t offset; size_t size; bool used; };
@@ -127,7 +125,8 @@ private:
     float pitchRatio_ = 1.0f;
     float pitchSemis_ = 0.0f;
     float pitchTarget_ = 0.0f;
-    float pitchPrevPhase_ = 0.0f;
+    float pitchDistance_ = 0.0f;
+    float pitchFilterState_ = 0.0f;
     bool pitchActive_ = false;
     float wobblePhase_ = 0.0f;
 

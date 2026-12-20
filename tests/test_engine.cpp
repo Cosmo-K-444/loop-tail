@@ -58,7 +58,7 @@ int main() {
         Params p;
         CHECK(p.recordTimeSeconds == 2.0f && p.loopCount == 4 &&
               p.thresholdDb == -36.0f && p.loopLevelPercent == 100.0f &&
-              p.delayTimeMs == 50.0f && p.delayTailMs == 200.0f &&
+              p.delayTimeMs == 400.0f && p.octaveSemitones == 12.0f && p.delayTailMs == 200.0f &&
               p.reverbType == ReverbType::Hall && p.reverbTailMs == 1000.0f,
               "design defaults");
         CHECK(reverbTailRange(ReverbType::Cloud).maxMs == 10000.0f &&
@@ -89,7 +89,7 @@ int main() {
         auto out = rig.run(6.0f, true, 0.3f);
         CHECK(energy(out, 1.05f, 1.25f) > 0.05f, "first loop audible");
         CHECK(energy(out, 2.05f, 2.25f) > 0.05f, "second loop audible");
-        CHECK(energy(out, 3.1f, 3.6f) > 0.001f, "tail audible after loops");
+        CHECK(energy(out, 3.1f, 3.6f) < energy(out, 2.05f, 2.25f), "tail decays after loops no replay");
         CHECK(energy(out, 5.0f, 5.9f) < 0.0005f, "silence after tail");
         CHECK(rig.engine.activeLayers() == 0, "layer finished by itself");
     }
@@ -147,7 +147,7 @@ int main() {
     // Every delay character and reverb type runs finite and bounded.
     {
         bool ok = true;
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < 5; ++c) {
             for (int t = 0; t < 6; ++t) {
                 Rig rig;
                 Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 1;
@@ -464,6 +464,52 @@ int main() {
         std::printf("loop0 delay repeats %.4f %.4f %.4f\n", r1, r2, r3);
         CHECK(r1 > 0.01f && r2 > 0.01f && r3 > 0.001f,
               "loop zero delay repeats sound");
+    }
+
+
+    // 0.3.4: REC TIME exact tenths, octave musical steps.
+    {
+        Rig rig; Params p;
+        p.recordTimeSeconds = 1.1f; rig.engine.setParams(p);
+        CHECK(std::fabs(rig.engine.params().recordTimeSeconds - 1.1f) < 0.001f, "rec time 1.1 exact tenth");
+        p.recordTimeSeconds = rig.engine.params().recordTimeSeconds - 0.1f; rig.engine.setParams(p);
+        CHECK(std::fabs(rig.engine.params().recordTimeSeconds - 1.0f) < 0.001f, "rec time 1.1 down to 1.0");
+        p.recordTimeSeconds = rig.engine.params().recordTimeSeconds + 0.1f; rig.engine.setParams(p);
+        CHECK(std::fabs(rig.engine.params().recordTimeSeconds - 1.1f) < 0.001f, "rec time 1.0 up to 1.1");
+        p.recordTimeSeconds = 0.01f; rig.engine.setParams(p);
+        CHECK(rig.engine.params().recordTimeSeconds == 0.5f, "rec time minimum");
+        p.recordTimeSeconds = 99.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.params().recordTimeSeconds == 8.0f, "rec time maximum");
+        p.octaveSemitones = 3.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.params().octaveSemitones == 5.0f, "octave snaps musical");
+        p.octaveSemitones = -6.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.params().octaveSemitones == -7.0f, "octave snaps musical negative");
+    }
+    // 0.3.4: no tail replay final louder note, natural decay.
+    {
+        Rig rig; Params p; p.recordTimeSeconds=0.5f; p.loopCount=2;
+        p.delayOn=true; p.delayTimeMs=200.0f; p.delayTailMs=4000.0f;
+        p.reverbOn=true; p.reverbType=ReverbType::Cloud; p.reverbTailMs=6000.0f;
+        rig.engine.setParams(p);
+        auto out=rig.run(5.0f,true,0.1f);
+        float lastLoop=energy(out,1.05f,1.45f);
+        float after=energy(out,1.55f,2.5f);
+        float late=energy(out,3.5f,4.5f);
+        std::printf("no tail replay %.4f %.4f %.4f\n",lastLoop,after,late);
+        CHECK(after < lastLoop && late < after, "tail decays without replay");
+        CHECK(rig.engine.activeLayers()==0, "layer ends after loops no tail feed");
+    }
+    // 0.3.4: gentle pitch bounded, harmony/climb audible lower.
+    for (int c=3;c<5;++c) {
+        Rig rig; Params p; p.recordTimeSeconds=0.5f; p.loopCount=0;
+        p.delayOn=true; p.delayCharacter=(DelayCharacter)c;
+        p.delayTimeMs=400.0f; p.delayTailMs=3000.0f; p.octaveSemitones=12.0f;
+        p.reverbOn=false; rig.engine.setParams(p);
+        auto out=rig.run(3.0f,true,0.1f);
+        bool ok=true; float peak=0;
+        for(float v:out){ if(!std::isfinite(v)) ok=false; peak=std::max(peak,std::fabs(v)); }
+        std::printf("gentle pitch %d peak %.4f e %.4f\n",c,peak,energy(out,0.45f,1.5f));
+        CHECK(ok && peak<=0.951f && energy(out,0.45f,1.5f)>0.001f, c==3?"climb gentle bounded":"pitch harmony gentle bounded");
     }
 
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",

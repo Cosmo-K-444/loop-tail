@@ -1,4 +1,4 @@
-// app.cpp: Loop+Tail Box App v0.3.3 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.3.4 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Six pages:
@@ -8,9 +8,9 @@
 //   page 3 TUNE:   reverb type levels, SPRING boost, ANALOG boost
 //   page 4 FADE:   DECAY, BUILD, EDGE UP, EDGE DOWN strengths
 //   page 5 PRESET: Box preset slots 1 to 50, save and load
-// SELECTOR turn: move selection (pages follow); on PRESET, pick a slot
+// SELECTOR turn: move selection (pages follow); on PRESET, no slot change
 //          click: next page
-// CUSTOMIZE turn: change value; click: jump to next control;
+// CUSTOMIZE turn: change value; on PRESET, pick slot; click: next control;
 //          long: reset control (toggle off); on PRESET, click loads
 //          the slot, long saves into it
 //
@@ -73,7 +73,7 @@ enum Param : uint32_t {
 };
 
 static constexpr float kDef[P_COUNT] = {
-    2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 50.0f, 200.0f, 1.0f, 0.0f, 0.0f,
+    2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 400.0f, 200.0f, 1.0f, 0.0f, 12.0f,
     1.0f, 1000.0f, 1.0f,
     100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 115.0f, 105.0f,
     55.0f, 50.0f, 50.0f, 55.0f};
@@ -157,10 +157,10 @@ static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
 static constexpr uint16_t COL_INK = RESONA_RGB(232, 227, 211);
 static constexpr uint16_t COL_MUTED = RESONA_RGB(178, 172, 160);
 static constexpr uint16_t COL_GRID = RESONA_RGB(64, 62, 58);
-static constexpr uint16_t COL_CYAN = RESONA_RGB(255, 235, 0);  // bright yellow
-static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(66, 58, 0);  // dim bright yellow
-static constexpr uint16_t COL_YELLOW = RESONA_RGB(255, 235, 0);
-static constexpr uint16_t COL_YELLOW_DIM = RESONA_RGB(58, 48, 12);
+static constexpr uint16_t COL_CYAN = RESONA_RGB(0, 170, 255);  // bright blue
+static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(0, 50, 90);  // dim bright blue
+static constexpr uint16_t COL_YELLOW = RESONA_RGB(0, 170, 255);  // bright blue
+static constexpr uint16_t COL_YELLOW_DIM = RESONA_RGB(0, 50, 90);
 static constexpr uint16_t COL_RED = RESONA_RGB(218, 54, 68);
 
 enum Mode : uint8_t { Rest = 0, Selected = 1, Editing = 2 };
@@ -264,6 +264,24 @@ static float clampf(float v, float lo, float hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
+static float snap_record_time(float v)
+{
+    if (!(v >= -1.0e30f && v <= 1.0e30f)) return 2.0f;
+    const int32_t tenths = (int32_t)(clampf(v, 0.5f, 8.0f) * 10.0f + 0.5f);
+    return clampf((float)tenths * 0.1f, 0.5f, 8.0f);
+}
+static float snap_octave(float v)
+{
+    static constexpr float steps[7] = {-12.0f,-7.0f,-5.0f,0.0f,5.0f,7.0f,12.0f};
+    if (!(v >= -1.0e30f && v <= 1.0e30f)) return 12.0f;
+    float best = steps[0];
+    float dist = v > best ? v - best : best - v;
+    for (int i = 1; i < 7; ++i) {
+        const float d = v > steps[i] ? v - steps[i] : steps[i] - v;
+        if (d < dist) { dist = d; best = steps[i]; }
+    }
+    return best;
+}
 static int32_t permille(uint32_t param, float v)
 {
     const float span = kMax[param] - kMin[param];
@@ -290,6 +308,8 @@ static void store_load(AppState &s)
         loaded.preset_slot = loaded.preset_slot >= kPresetCount ? 0u : loaded.preset_slot;
         for (uint32_t i = 0; i < P_COUNT; ++i)
             loaded.values[i] = clampf(loaded.values[i], kMin[i], kMax[i]);
+        loaded.values[P_RECORD_TIME] = snap_record_time(loaded.values[P_RECORD_TIME]);
+        loaded.values[P_OCTAVE] = snap_octave(loaded.values[P_OCTAVE]);
         s.store = loaded;
         return;
     }
@@ -302,6 +322,8 @@ static void store_load(AppState &s)
         s.store.selected = old.selected >= P_COUNT ? 0u : old.selected;
         for (uint32_t i = 0; i < P_COUNT; ++i)
             s.store.values[i] = clampf(old.values[i], kMin[i], kMax[i]);
+        s.store.values[P_RECORD_TIME] = snap_record_time(s.store.values[P_RECORD_TIME]);
+        s.store.values[P_OCTAVE] = snap_octave(s.store.values[P_OCTAVE]);
         return;
     }
     store_defaults(s.store);
@@ -389,6 +411,8 @@ static void set_param(AppState &s, uint32_t index, float value)
 {
     if (index >= P_COUNT) return;
     value = clampf(value, kMin[index], kMax[index]);
+    if (index == P_RECORD_TIME) value = snap_record_time(value);
+    if (index == P_OCTAVE) value = snap_octave(value);
     // TUNE and FADE strength knobs move in 5 percent steps, the
     // folded storage step. The screen shows the true stored value.
     if (index >= P_TUNE_ROOM)
@@ -468,6 +492,8 @@ static void readback_values(AppState &s)
         }
     }
     vals_clamp_tail(s);
+    s.store.values[P_RECORD_TIME] = snap_record_time(s.store.values[P_RECORD_TIME]);
+    s.store.values[P_OCTAVE] = snap_octave(s.store.values[P_OCTAVE]);
     if (failed)
         set_message(s, "READBACK FAILED - SCREEN MAY DIFFER");
     store_save(s);
@@ -626,6 +652,16 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
         5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f,
         5.0f, 5.0f, 5.0f, 5.0f};
     const float dir = detents > 0 ? 1.0f : -1.0f;
+    if (param == P_OCTAVE) {
+        static constexpr float steps[7] = {-12.0f,-7.0f,-5.0f,0.0f,5.0f,7.0f,12.0f};
+        int at = 6;
+        for (int i = 0; i < 7; ++i) if (s.store.values[param] == steps[i]) at = i;
+        at += detents > 0 ? 1 : -1;
+        if (at < 0) at = 0;
+        if (at > 6) at = 6;
+        set_param(s, param, steps[at]);
+        return;
+    }
     set_param(s, param, s.store.values[param] + kStep[param] * dir);
 }
 
@@ -649,24 +685,16 @@ static void move_selection(AppState &s, int32_t detents)
         const int32_t step = detents > 0 ? 1 : -1;
         detents -= step;
         if (s.page == 5) {
-            const int32_t slot = (int32_t)s.store.preset_slot + step;
-            if (slot < 0) {
-                s.page = 4;
-                s.store.selected = (uint8_t)(P_COUNT - 1);
-            } else if (slot >= (int32_t)kPresetCount) {
-                s.page = 0;
-                s.store.selected = 0;
-            } else {
-                s.store.preset_slot = (uint8_t)slot;
-            }
+            // SELECTOR turn does not turn the preset knob.
+            break;
         } else {
             const int32_t sel = (int32_t)s.store.selected + step;
             if (sel < 0) {
                 s.page = 5;
-                s.store.preset_slot = (uint8_t)(kPresetCount - 1);
+                s.store.preset_slot = s.store.preset_slot;
             } else if (sel >= (int32_t)P_COUNT) {
                 s.page = 5;
-                s.store.preset_slot = 0;
+                s.store.preset_slot = s.store.preset_slot;
             } else {
                 s.store.selected = (uint8_t)sel;
                 s.page = page_of((uint32_t)sel);
@@ -718,8 +746,9 @@ static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t 
     char num[16];
     const float v = s.store.values[param];
     if (param == P_RECORD_TIME) {
-        const int32_t whole = (int32_t)v;
-        const int32_t tenth = (int32_t)((v - (float)whole) * 10.0f + 0.5f);
+        const int32_t tenths = (int32_t)(snap_record_time(v) * 10.0f + 0.5f);
+        const int32_t whole = tenths / 10;
+        const int32_t tenth = tenths % 10;
         s.p->format(num, sizeof(num), "%u.%u", (unsigned)whole, (unsigned)tenth);
     } else if (param == P_OCTAVE) {
         const int32_t iv = (int32_t)(v + (v >= 0.0f ? 0.5f : -0.5f));
@@ -789,7 +818,7 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
 
 static void draw_preset_page(AppState &s, const resona_ui *ui)
 {
-    // Preset selector knob: SELECTOR turn picks slot 1..50,
+    // Preset selector knob: CUSTOMIZE turn picks slot 1..50,
     // CUSTOMIZE click loads, long-press saves. Slot name and
     // used/empty state show under the knob; the playing slot is
     // named when it differs from the picked slot.
@@ -916,7 +945,7 @@ static void draw_screen(AppState &s)
                    ? "NOT ENOUGH MEMORY - PRESET NOT LOADED"
                    : "LOAD FAILED - CURRENT PRESET KEEPS PLAYING");
     } else if (s.page == 5) {
-        text_c(ui, 160, 162, 1, COL_MUTED, "SEL pick - CUST load - long save");
+        text_c(ui, 160, 162, 1, COL_MUTED, "CUST pick/load - long save - SEL page");
     } else {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL select - CUST change");
     }
@@ -981,6 +1010,15 @@ static void event(void *state, const resona_app_event *ev)
             } else if (in.input == RESONA_INPUT_CUSTOMIZE) {
                 if (s->page == 5) {
                     s->editing = false;
+                    if (in.kind == RESONA_EVENT_TURN) {
+                        s->confirm_save = false;
+                        int32_t slot = (int32_t)s->store.preset_slot + (in.value > 0 ? 1 : -1);
+                        if (slot < 0) slot = 0;
+                        if (slot >= (int32_t)kPresetCount) slot = (int32_t)kPresetCount - 1;
+                        s->store.preset_slot = (uint8_t)slot;
+                        store_save(*s);
+                        s->dirty = true;
+                    } else 
                     if (s->confirm_save) {
                         // Approved guard: warn before overwriting a used
                         // slot. CUSTOMIZE click confirms, SELECTOR cancels.
