@@ -1,0 +1,4 @@
+build/
+*.rpk
+*.vst3/
+.DS_Store
