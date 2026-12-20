@@ -21,6 +21,5 @@ Status: design complete, not yet built.
 - Repository structure and workflow: [docs/PLATFORMS.md](docs/PLATFORMS.md)
 - Prior art check: [docs/PRIOR-ART.md](docs/PRIOR-ART.md)
 
-- TLMan preset manager, Windows and Mac, with MCP: [tools/tlman/README.md](tools/tlman/README.md)
 
 Licence: GPL-3.0. See [LICENSE](LICENSE).
