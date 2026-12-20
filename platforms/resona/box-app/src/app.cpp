@@ -1,38 +1,33 @@
-// app.cpp: Loop+Tail Box App v0.2.7 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.2.8 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Four pages:
 //   page 0 LOOP:   REC TIME, REC MODE, LOOP COUNT / THRESHOLD, LOOP LEVEL
 //   page 1 DELAY:  DELAY TIME, DELAY TAIL, DELAY / DELAY CHAR
 //   page 2 REVERB: REVERB TYPE, REVERB TAIL, REVERB
-//   page 3 PRESET: 8 internal preset slots, save and load
+//   page 3 PRESET: Box preset slots 1 to 50, save and load
 // SELECTOR turn: move selection (pages follow); on PRESET, pick a slot
 //          click: next page
 // CUSTOMIZE turn: change value; click: default / toggle flip;
 //          on PRESET, click loads the slot, long saves into it
 //
-// The App drives the installed module through the effects graph and is
-// the single writer while it owns audio. Raw MIDI arrives here:
-// fixed CC map CC20..CC31 in parameter order, program change 0..7
-// loads internal presets. Settings and presets persist in app_store.
-#include <resona/effects.hpp>
+// The App drives the Box preset chain: knobs write to the playing
+// preset effect, and the PRESET page loads and saves Box slots.
+// Raw MIDI arrives here: fixed CC map CC20..CC32 in parameter order,
+// program change 0..49 loads Box slots 1..50. Current values persist
+// in app_store; presets themselves live in the Box slots.
 #include <resona/libc.h>
 #include <resona/math.h>
 #include <resona/platform.h>
+#include <resona/program.h>
 #include <resona/rgb.h>
 #include <resona/ui.h>
 
 namespace {
 
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
-static constexpr uint16_t kStoreVersion = 4u;
-static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.5";
-// Pinned full-package CRC: the Box may hold more than one stored copy
-// of the module (preset imports), and an unpinned lookup then fails
-// with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 2136380891u;
-static constexpr uint32_t kPresetCount = 8u;
+static constexpr uint16_t kStoreVersion = 5u;
+static constexpr uint32_t kPresetCount = RESONA_PROGRAM_PRESETS;  // 50 Box slots
 
 enum Param : uint32_t {
     P_RECORD_TIME = 0,
@@ -160,19 +155,34 @@ struct LtStore {
     uint32_t magic;
     uint16_t version;
     uint8_t selected;
-    uint8_t preset_slot;   // highlighted slot on PRESET page
-    uint8_t preset_used;   // bitmask of saved slots
-    uint8_t current_preset;  // last loaded slot, 0xFF = none
+    uint8_t preset_slot;   // highlighted Box slot 0..49 on PRESET page
     float values[P_COUNT];
-    float presets[kPresetCount][P_COUNT];
+};
+
+// Version 4 layout, read once to carry current values forward. The
+// internal presets in it are dropped: presets live in Box slots now.
+struct LtStoreV4 {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t selected;
+    uint8_t preset_slot;
+    uint8_t preset_used;
+    uint8_t current_preset;
+    float values[P_COUNT];
+    float presets[8][P_COUNT];
 };
 
 struct AppState {
     const resona_platform *p;
-    resona::Effects fx;
-    uint32_t handle;
-    bool dsp_ready;
+    bool dsp_ready;        // playing preset is the Loop+Tail module
     int dsp_error;
+    int32_t active_preset; // Box slot playing now, -1 if none
+    char playing_name[24];
+    bool confirm_save;     // overwrite warning is on screen
+    uint32_t job_id;       // pending preset job, 0 = none
+    uint32_t job_action;
+    uint32_t job_slot;
+    int job_error;         // last preset job result, 0 = ok/none
     LtStore store;
     uint8_t page;  // 0 LOOP, 1 DELAY, 2 REVERB, 3 PRESET
     bool editing;
@@ -198,11 +208,7 @@ static void store_defaults(LtStore &st)
     st.version = kStoreVersion;
     st.selected = 0u;
     st.preset_slot = 0u;
-    st.preset_used = 0u;
-    st.current_preset = 0xFFu;
     for (uint32_t i = 0; i < P_COUNT; ++i) st.values[i] = kDef[i];
-    for (uint32_t s = 0; s < kPresetCount; ++s)
-        for (uint32_t i = 0; i < P_COUNT; ++i) st.presets[s][i] = kDef[i];
 }
 
 static void store_load(AppState &s)
@@ -214,10 +220,18 @@ static void store_load(AppState &s)
         loaded.preset_slot = loaded.preset_slot >= kPresetCount ? 0u : loaded.preset_slot;
         for (uint32_t i = 0; i < P_COUNT; ++i)
             loaded.values[i] = clampf(loaded.values[i], kMin[i], kMax[i]);
-        for (uint32_t sl = 0; sl < kPresetCount; ++sl)
-            for (uint32_t i = 0; i < P_COUNT; ++i)
-                loaded.presets[sl][i] = clampf(loaded.presets[sl][i], kMin[i], kMax[i]);
         s.store = loaded;
+        return;
+    }
+    // Carry current values forward from the version 4 store. Its
+    // internal presets are dropped; presets live in Box slots now.
+    LtStoreV4 old{};
+    if (s.p->app_store_read(0u, &old, sizeof(old)) == RESONA_OK &&
+        old.magic == kStoreMagic && old.version == 4u) {
+        store_defaults(s.store);
+        s.store.selected = old.selected >= P_COUNT ? 0u : old.selected;
+        for (uint32_t i = 0; i < P_COUNT; ++i)
+            s.store.values[i] = clampf(old.values[i], kMin[i], kMax[i]);
         return;
     }
     store_defaults(s.store);
@@ -231,22 +245,25 @@ static void store_save(AppState &s)
 }
 
 // App controls map onto the module's twelve parameters: FADE folds
-// into REC MODE (value = mode + fade * 2), later controls shift down.
+// into REC MODE (value = mode + fadeKnob * 2), later controls shift
+// down. Knobs write to the playing Box preset effect.
+static const float kFadeKnob[5] = {0.0f, 16.0f, 40.0f, 64.0f, 88.0f};
+
+static float module_value(const AppState &s, uint32_t module_index)
+{
+    if (module_index == 1u) {  // REC MODE with FADE folded in
+        const int fadeSel = (int)(s.store.values[P_FADE] + 0.5f);
+        return kFadeKnob[fadeSel < 0 ? 0 : fadeSel > 4 ? 4 : fadeSel] * 2.0f +
+               s.store.values[P_RECORD_MODE];
+    }
+    return s.store.values[module_index < P_FADE ? module_index : module_index + 1u];
+}
+
 static void sync_all_dsp(AppState &s)
 {
     if (!s.dsp_ready) return;
-    for (uint32_t i = 0; i < P_COUNT; ++i) {
-        if (i == P_FADE) continue;
-        if (i == P_RECORD_MODE) {
-            static const float kFadeKnob[5] = {0.0f, 16.0f, 40.0f, 64.0f, 88.0f};
-            const int fadeSel = (int)(s.store.values[P_FADE] + 0.5f);
-            s.fx.param(s.handle, 1u,
-                       kFadeKnob[fadeSel < 0 ? 0 : fadeSel > 4 ? 4 : fadeSel] * 2.0f +
-                           s.store.values[P_RECORD_MODE]);
-        } else {
-            s.fx.param(s.handle, i < P_FADE ? i : i - 1u, s.store.values[i]);
-        }
-    }
+    for (uint32_t i = 0; i < 12u; ++i)
+        (void)s.p->program_effect_param_set(0u, i, module_value(s, i));
 }
 
 static void set_param(AppState &s, uint32_t index, float value)
@@ -260,73 +277,138 @@ static void set_param(AppState &s, uint32_t index, float value)
     s.dirty = true;
 }
 
+// Read the playing preset back into the thirteen controls, unfolding
+// FADE from REC MODE. The playing preset is the truth after a load.
+static void readback_values(AppState &s)
+{
+    if (!s.dsp_ready) return;
+    for (uint32_t i = 0; i < 12u; ++i) {
+        float v = 0.0f;
+        if (s.p->program_effect_param_get(0u, i, &v) != RESONA_OK) continue;
+        if (i == 1u) {
+            const int combined = (int)(v + 0.5f);
+            s.store.values[P_RECORD_MODE] = (combined & 1) ? 1.0f : 0.0f;
+            const int knob = combined / 2;
+            int best = 0;
+            for (int f = 1; f < 5; ++f) {
+                const float d = knob - kFadeKnob[f];
+                const float bd = knob - kFadeKnob[best];
+                if ((d < 0 ? -d : d) < (bd < 0 ? -bd : bd)) best = f;
+            }
+            s.store.values[P_FADE] = (float)best;
+        } else {
+            const uint32_t idx = i < P_FADE ? i : i + 1u;
+            s.store.values[idx] = clampf(v, kMin[idx], kMax[idx]);
+        }
+    }
+    store_save(s);
+    s.dirty = true;
+}
+
+static bool name_is_loop_tail(const char *name)
+{
+    const char *want = "Loop+Tail";
+    for (int i = 0; want[i]; ++i)
+        if (name[i] != want[i]) return false;
+    return name[9] == '\0';
+}
+
+// The App drives the Box preset chain. It never switches slots on its
+// own: if the playing preset is not the Loop+Tail module, the screen
+// says so plainly and knobs do not write into another effect.
+static void refresh_chain(AppState &s)
+{
+    resona_chain_view view{};
+    view.version = 1u;
+    view.size = sizeof(view);
+    s.dsp_ready = false;
+    s.active_preset = -1;
+    s.playing_name[0] = '\0';
+    if (s.p->program_chain(&view) == RESONA_OK) {
+        s.active_preset = view.active_preset;
+        if (view.count == 1u && view.effects[0].source == RESONA_CHAIN_RPK &&
+            view.effects[0].parameter_count == 12u &&
+            name_is_loop_tail(view.effects[0].name)) {
+            s.dsp_ready = true;
+            s.dsp_error = RESONA_OK;
+        }
+        if (view.count >= 1u) {
+            for (int i = 0; i < 23 && view.effects[0].name[i]; ++i) {
+                s.playing_name[i] = view.effects[0].name[i];
+                s.playing_name[i + 1] = '\0';
+            }
+        }
+    }
+    s.dirty = true;
+}
+
+static bool slot_used(AppState &s, uint32_t slot, resona_preset_info *info)
+{
+    resona_preset_info local{};
+    if (s.p->preset_info(slot, &local) != RESONA_OK) return false;
+    if (info) *info = local;
+    return local.used != 0u;
+}
+
+static void submit_job(AppState &s, uint32_t action, uint32_t slot,
+                       const char *name)
+{
+    const int id = s.p->program_submit(action, slot, name, 0u);
+    if (id <= 0) {
+        s.job_error = id;
+        s.dirty = true;
+        return;
+    }
+    s.job_id = (uint32_t)id;
+    s.job_action = action;
+    s.job_slot = slot;
+    s.job_error = 0;
+    s.dirty = true;
+}
+
 static void load_preset(AppState &s, uint32_t slot)
 {
     if (slot >= kPresetCount) return;
-    if (!(s.store.preset_used & (1u << slot))) return;
-    for (uint32_t i = 0; i < P_COUNT; ++i) {
-        s.store.values[i] = s.store.presets[slot][i];
+    if (!slot_used(s, slot, nullptr)) {
+        s.job_error = 0;
+        s.dirty = true;
+        return;
     }
-    s.store.current_preset = (uint8_t)slot;
-    sync_all_dsp(s);
-    store_save(s);
-    s.dirty = true;
+    submit_job(s, RESONA_PROGRAM_LOAD, slot, nullptr);
 }
 
 static void save_preset(AppState &s, uint32_t slot)
 {
-    if (slot >= kPresetCount) return;
-    for (uint32_t i = 0; i < P_COUNT; ++i)
-        s.store.presets[slot][i] = s.store.values[i];
-    s.store.preset_used |= (uint8_t)(1u << slot);
-    s.store.current_preset = (uint8_t)slot;
-    store_save(s);
-    s.dirty = true;
+    if (slot >= kPresetCount || !s.dsp_ready) return;
+    resona_preset_info info{};
+    const bool used = slot_used(s, slot, &info);
+    // Keep the slot name when overwriting; name new saves Loop+Tail.
+    submit_job(s, RESONA_PROGRAM_SAVE, slot,
+               used && info.name[0] ? info.name : "Loop+Tail");
 }
 
-static void connect_dsp(AppState &s)
+// Poll the pending preset job. On completion the playing preset is
+// re-read, so controls show the loaded values.
+static void poll_job(AppState &s)
 {
-    if (s.handle) {
-        s.fx.clear_routes();
-        (void)s.fx.commit();
-        (void)s.fx.destroy(s.handle);
-        s.handle = 0u;
-    } else {
-        s.dsp_error = s.fx.begin(s.p);
-        if (s.dsp_error != RESONA_OK) {
-            s.dsp_ready = false;
-            return;
-        }
+    if (!s.job_id) return;
+    resona_program_job job{};
+    job.version = 1u;
+    job.size = sizeof(job);
+    if (s.p->program_job(&job) != RESONA_OK) return;
+    if (job.id != s.job_id) return;
+    if (job.state == RESONA_PROGRAM_COMPLETE) {
+        s.job_id = 0u;
+        s.job_error = job.result;
+        refresh_chain(s);
+        readback_values(s);
+    } else if (job.state == RESONA_PROGRAM_FAILED ||
+               job.state == RESONA_PROGRAM_CANCELLED) {
+        s.job_id = 0u;
+        s.job_error = job.result ? job.result : -1;
+        refresh_chain(s);
     }
-    s.dsp_ready = false;
-    s.fx.clear_error();
-    s.handle = s.fx.pack(kPackId, kPackVersion, kPackCrc);
-    if (!s.handle) {
-        s.fx.clear_error();
-        s.handle = s.fx.pack(kPackId, kPackVersion);
-    }
-    if (!s.handle && (s.fx.error() == RESONA_ERR_PACK_ID ||
-                      s.fx.error() == RESONA_ERR_PACK_VERSION)) {
-        s.fx.clear_error();
-        s.handle = s.fx.pack(kPackId);
-    }
-    if (!s.handle) {
-        s.dsp_error = s.fx.error();
-        if (s.p->log) s.p->log("Loop+Tail: DSP pack not found");
-        return;
-    }
-    s.fx.clear_routes();
-    s.fx.connect(s.fx.Guitar, s.handle, 1.0f, 0u, 0u);
-    s.fx.output(s.handle, 1.0f);
-    s.fx.capture(s.handle, 1.0f);
-    s.fx.connect(s.fx.Usb, s.fx.Output, 1.0f, 0u, 0u);
-    s.fx.connect(s.fx.Usb, s.fx.Output, 1.0f, 1u, 1u);
-    s.dsp_error = s.fx.commit();
-    if (s.dsp_error == RESONA_OK) {
-        (void)s.fx.enable(s.handle, true);
-        s.dsp_ready = true;
-        sync_all_dsp(s);
-    }
+    s.dirty = true;
 }
 
 static bool is_toggle(uint32_t param)
@@ -511,22 +593,39 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
 
 static void draw_preset_page(AppState &s, const resona_ui *ui)
 {
+    // Box slots 1..50 as a 10 by 5 grid. Used slots in ink, empty in
+    // grey, the playing slot filled, the picked slot framed.
     for (uint32_t slot = 0; slot < kPresetCount; ++slot) {
-        const int32_t col = (int32_t)(slot % 4u);
-        const int32_t row = (int32_t)(slot / 4u);
-        const int32_t x = 40 + col * 80;
-        const int32_t y = 52 + row * 62;
-        const bool used = (s.store.preset_used & (1u << slot)) != 0;
+        const int32_t col = (int32_t)(slot % 10u);
+        const int32_t row = (int32_t)(slot / 10u);
+        const int32_t x = 20 + col * 31;
+        const int32_t y = 44 + row * 20;
+        const bool used = slot_used(s, slot, nullptr);
         const bool highlighted = slot == s.store.preset_slot;
-        const bool current = slot == s.store.current_preset;
-        const uint16_t line = highlighted ? COL_CYAN : used ? COL_INK : COL_GRID;
-        resona_ui_frame(ui, x - 30, y - 18, 60, 36, highlighted ? 2 : 1, line);
-        if (current) ui->rect(ui->ctx, x - 29, y - 17, 58, 34, COL_CYAN_DIM);
+        const bool current = (int32_t)slot == s.active_preset;
+        if (current) ui->rect(ui->ctx, x - 14, y - 8, 28, 16, COL_CYAN_DIM);
+        if (highlighted)
+            resona_ui_frame(ui, x - 14, y - 8, 28, 16, 2, COL_CYAN);
         char num[4];
         s.p->format(num, sizeof(num), "%u", (unsigned)(slot + 1u));
-        text_c(ui, x, y - 8, 2, used ? COL_INK : COL_MUTED, num);
-        text_c(ui, x, y + 22, 1, used ? COL_MUTED : COL_GRID,
-               used ? "SAVED" : "EMPTY");
+        text_c(ui, x, y - 3, 1, used ? COL_INK : COL_GRID, num);
+    }
+    resona_preset_info info{};
+    const bool used = slot_used(s, s.store.preset_slot, &info);
+    char line[64];
+    if (s.confirm_save) {
+        s.p->format(line, sizeof(line), "OVERWRITE SLOT %u? CUST YES - SEL NO",
+                    (unsigned)(s.store.preset_slot + 1u));
+        text_c(ui, 160, 148, 1, COL_YELLOW, line);
+    } else if (used && info.name[0]) {
+        s.p->format(line, sizeof(line), "SLOT %u - %s",
+                    (unsigned)(s.store.preset_slot + 1u), info.name);
+        text_c(ui, 160, 148, 1, COL_MUTED, line);
+    } else {
+        s.p->format(line, sizeof(line), "SLOT %u - %s",
+                    (unsigned)(s.store.preset_slot + 1u),
+                    used ? "USED" : "EMPTY");
+        text_c(ui, 160, 148, 1, COL_MUTED, line);
     }
 }
 
@@ -569,9 +668,20 @@ static void draw_screen(AppState &s)
     }
     if (!s.dsp_ready) {
         ui->rect(ui->ctx, 8, 158, 304, 12, COL_RED);
-        char warn[48];
-        s.p->format(warn, sizeof(warn), "DSP NOT RUNNING - ERROR %d", s.dsp_error);
+        char warn[64];
+        if (s.playing_name[0])
+            s.p->format(warn, sizeof(warn), "PLAYING %s - NOT LOOP+TAIL",
+                        s.playing_name);
+        else
+            s.p->format(warn, sizeof(warn), "NO LOOP+TAIL PRESET PLAYING");
         ui->text(ui->ctx, 14, 160, 1u, COL_INK, warn);
+    } else if (s.job_id) {
+        text_c(ui, 160, 162, 1, COL_YELLOW,
+               s.job_action == RESONA_PROGRAM_SAVE ? "SAVING..." : "LOADING...");
+    } else if (s.job_error) {
+        char warn[64];
+        s.p->format(warn, sizeof(warn), "PRESET JOB ERROR %d", s.job_error);
+        text_c(ui, 160, 162, 1, COL_RED, warn);
     } else if (s.page == 3) {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL pick - CUST load - long save");
     } else {
@@ -585,14 +695,21 @@ static int init(void *state, const resona_platform *platform)
 {
     AppState *s = static_cast<AppState *>(state);
     s->p = platform;
-    s->handle = 0u;
     s->dsp_ready = false;
     s->dsp_error = RESONA_OK;
+    s->active_preset = -1;
+    s->playing_name[0] = '\0';
+    s->confirm_save = false;
+    s->job_id = 0u;
+    s->job_action = 0u;
+    s->job_slot = 0u;
+    s->job_error = 0;
     s->editing = false;
     s->dirty = true;
     store_load(*s);
     s->page = page_of(s->store.selected);
-    connect_dsp(*s);
+    refresh_chain(*s);
+    readback_values(*s);
     draw_screen(*s);
     return 0;
 }
@@ -606,6 +723,7 @@ static void event(void *state, const resona_app_event *ev)
             const resona_event &in = ev->u.input;
             if (in.input == RESONA_INPUT_SELECTOR) {
                 s->editing = false;
+                s->confirm_save = false;  // any SELECTOR move cancels warning
                 if (in.kind == RESONA_EVENT_TURN) {
                     move_selection(*s, in.value);
                 } else if (in.kind == RESONA_EVENT_CLICK) {
@@ -617,10 +735,22 @@ static void event(void *state, const resona_app_event *ev)
             } else if (in.input == RESONA_INPUT_CUSTOMIZE) {
                 if (s->page == 3) {
                     s->editing = false;
-                    if (in.kind == RESONA_EVENT_CLICK) {
+                    if (s->confirm_save) {
+                        // Approved guard: warn before overwriting a used
+                        // slot. CUSTOMIZE click confirms, SELECTOR cancels.
+                        if (in.kind == RESONA_EVENT_CLICK) {
+                            s->confirm_save = false;
+                            save_preset(*s, s->store.preset_slot);
+                        }
+                    } else if (in.kind == RESONA_EVENT_CLICK) {
                         load_preset(*s, s->store.preset_slot);
                     } else if (in.kind == RESONA_EVENT_LONG) {
-                        save_preset(*s, s->store.preset_slot);
+                        if (slot_used(*s, s->store.preset_slot, nullptr)) {
+                            s->confirm_save = true;
+                            s->dirty = true;
+                        } else {
+                            save_preset(*s, s->store.preset_slot);
+                        }
                     }
                 } else if (in.kind == RESONA_EVENT_TURN) {
                     s->editing = true;
@@ -655,9 +785,15 @@ static void event(void *state, const resona_app_event *ev)
             break;
         }
         case RESONA_APP_EV_CHANGED: {
-            if (ev->u.changed.what == RESONA_CHANGED_MODELS) {
-                connect_dsp(*s);
-                s->dirty = true;
+            const uint32_t what = ev->u.changed.what;
+            if (what == RESONA_CHANGED_PROGRAM_JOB) {
+                poll_job(*s);
+            } else if (what == RESONA_CHANGED_PRESET ||
+                       what == RESONA_CHANGED_CHAIN ||
+                       what == RESONA_CHANGED_EFFECT ||
+                       what == RESONA_CHANGED_MODELS) {
+                refresh_chain(*s);
+                readback_values(*s);
             }
             break;
         }
@@ -674,6 +810,7 @@ static void frame(void *state, uint32_t ms)
 {
     AppState *s = static_cast<AppState *>(state);
     (void)ms;
+    poll_job(*s);
     if (s->dirty) draw_screen(*s);
 }
 
