@@ -472,6 +472,40 @@ void Engine::process(const float* in, float* out, int n) {
                 else if (layer.length - layer.pos < edgeFade)
                     edge = static_cast<float>(layer.length - layer.pos) / edgeFade;
                 float gain = loopGain * edge;
+                if (params_.loopFade != LoopFade::Off &&
+                    params_.loopFadeAmount > 0.0f) {
+                    const float amount = clampf(params_.loopFadeAmount, 0.0f, 1.0f);
+                    const float repeatT = params_.loopCount > 1
+                        ? static_cast<float>(layer.loopsDone) /
+                              static_cast<float>(params_.loopCount - 1)
+                        : 0.0f;
+                    const float posT = layer.length > 0
+                        ? static_cast<float>(layer.pos) /
+                              static_cast<float>(layer.length)
+                        : 0.0f;
+                    float fadeGain = 1.0f;
+                    switch (params_.loopFade) {
+                        case LoopFade::Decay:
+                            fadeGain = 1.0f - amount * 0.9f * repeatT;
+                            break;
+                        case LoopFade::Build:
+                            fadeGain = 1.0f - amount * 0.9f * (1.0f - repeatT);
+                            break;
+                        case LoopFade::EdgeUp: {
+                            const float frac = 0.1f + amount * 0.5f;
+                            fadeGain = clampf(posT / frac, 0.0f, 1.0f);
+                            break;
+                        }
+                        case LoopFade::EdgeDown: {
+                            const float frac = 0.1f + amount * 0.5f;
+                            fadeGain = clampf((1.0f - posT) / frac, 0.0f, 1.0f);
+                            break;
+                        }
+                        case LoopFade::Off:
+                            break;
+                    }
+                    gain *= fadeGain;
+                }
                 if (layer.state == 2) {
                     layer.fadeGain -= layer.fadeStep;
                     if (layer.fadeGain <= 0.0f) {

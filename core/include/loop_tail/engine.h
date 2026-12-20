@@ -8,6 +8,7 @@ namespace loop_tail {
 enum class RecordMode { Fixed, Auto };
 enum class DelayCharacter { Tape, Clean, Analog, Pitch };
 enum class ReverbType { Room, Hall, Plate, Spring, Cloud, Shimmer };
+enum class LoopFade { Off, Decay, Build, EdgeUp, EdgeDown };
 
 // The twelve control items from the design document, with design defaults.
 struct Params {
@@ -16,6 +17,8 @@ struct Params {
     int loopCount = 4;                // 1 .. 16
     float thresholdDb = -36.0f;       // -60 .. -6
     float loopLevelPercent = 80.0f;   // 0 .. 100
+    LoopFade loopFade = LoopFade::Off;
+    float loopFadeAmount = 0.0f;      // 0 .. 1, strength within the type
 
     float delayTimeMs = 50.0f;        // 20 .. 1000
     float delayTailMs = 200.0f;       // 0 .. 3000, zero is off

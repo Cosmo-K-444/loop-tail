@@ -1,1 +1,12 @@
-{"api":1,"description":"Looper plus delay plus reverb. Records, loops a set number of times, then a delay and/or reverb tail fades to silence.","id":"org.looptail.resona","name":"Loop+Tail","sources":["src/engine_glue.cpp","src/ui.cpp","src/main.cpp"],"version":"0.1.0"}
+{
+  "api": 1,
+  "description": "Looper plus delay plus reverb. Records, loops a set number of times, then a delay and/or reverb tail fades to silence.",
+  "id": "org.looptail.resona",
+  "name": "Loop+Tail",
+  "sources": [
+    "src/engine_glue.cpp",
+    "src/ui.cpp",
+    "src/main.cpp"
+  ],
+  "version": "0.2.0"
+}

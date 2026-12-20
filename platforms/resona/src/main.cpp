@@ -45,9 +45,24 @@ void apply_param(State *st, uint32_t index, float value)
     Params &p = st->params;
     switch (index) {
         case P_RECORD_TIME: p.recordTimeSeconds = value; break;
-        case P_RECORD_MODE:
-            p.recordMode = value >= 0.5f ? RecordMode::Auto : RecordMode::Fixed;
+        case P_RECORD_MODE: {
+            const int combined = (int)(value + 0.5f);
+            p.recordMode = (combined & 1) ? RecordMode::Auto : RecordMode::Fixed;
+            const int fade = combined / 2;
+            // OFF, DECAY 3..1, BUILD 1..3, EDGE UP 1..3, EDGE DOWN 3..1
+            static const LoopFade kFadeType[13] = {
+                LoopFade::Off, LoopFade::Decay, LoopFade::Decay, LoopFade::Decay,
+                LoopFade::Build, LoopFade::Build, LoopFade::Build,
+                LoopFade::EdgeUp, LoopFade::EdgeUp, LoopFade::EdgeUp,
+                LoopFade::EdgeDown, LoopFade::EdgeDown, LoopFade::EdgeDown};
+            static const float kFadeAmount[13] = {
+                0.0f, 1.0f, 0.66f, 0.33f, 0.33f, 0.66f, 1.0f,
+                0.33f, 0.66f, 1.0f, 1.0f, 0.66f, 0.33f};
+            const int f = fade < 0 ? 0 : fade > 12 ? 12 : fade;
+            p.loopFade = kFadeType[f];
+            p.loopFadeAmount = kFadeAmount[f];
             break;
+        }
         case P_LOOP_COUNT: p.loopCount = (int)(value + 0.5f); break;
         case P_THRESHOLD: p.thresholdDb = value; break;
         case P_LOOP_LEVEL: p.loopLevelPercent = value; break;

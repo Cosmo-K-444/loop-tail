@@ -25,13 +25,13 @@
 namespace {
 
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
-static constexpr uint16_t kStoreVersion = 1u;
+static constexpr uint16_t kStoreVersion = 2u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.1.0";
+static constexpr const char *kPackVersion = "0.2.0";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 855094597u;
+static constexpr uint32_t kPackCrc = 1782325887u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -40,6 +40,7 @@ enum Param : uint32_t {
     P_LOOP_COUNT,
     P_THRESHOLD,
     P_LOOP_LEVEL,
+    P_FADE,
     P_DELAY_TIME,
     P_DELAY_TAIL,
     P_DELAY_ON,
@@ -50,21 +51,24 @@ enum Param : uint32_t {
     P_COUNT,
 };
 
-static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 80.0f, 50.0f,
+static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 80.0f, 0.0f, 50.0f,
                                         200.0f, 1.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
-static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 20.0f,
+static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 0.0f, 20.0f,
                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 1000.0f,
+static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 12.0f, 1000.0f,
                                         3000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
 static const char *const kNames[P_COUNT] = {
-    "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "LOOP LEVEL",
+    "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "LOOP LEVEL", "FADE",
     "DELAY TIME", "DELAY TAIL", "DELAY", "DELAY CHAR",
     "REVERB TYPE", "REVERB TAIL", "REVERB",
 };
 static const char *const kUnits[P_COUNT] = {
-    "s", "", "", "dB", "%", "ms", "ms", "", "", "", "ms", "",
+    "s", "", "", "dB", "%", "", "ms", "ms", "", "", "", "ms", "",
 };
 static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
+static const char *const kFadeChoices[13] = {
+    "OFF", "DECAY 3", "DECAY 2", "DECAY 1", "BUILD 1", "BUILD 2", "BUILD 3",
+    "EDGE UP 1", "EDGE UP 2", "EDGE UP 3", "EDGE DN 3", "EDGE DN 2", "EDGE DN 1"};
 static const char *const kCharChoices[5] = {"TAPE", "CLEAN", "ANALOG", "PITCH+", "PITCH-"};
 static const char *const kTypeChoices[6] = {"ROOM", "HALL", "PLATE", "SPRING", "CLOUD", "SHIMMER"};
 
@@ -76,7 +80,7 @@ struct Cell {
 };
 static constexpr Cell kCells[P_COUNT] = {
     {P_RECORD_TIME, 0, 0, 0}, {P_RECORD_MODE, 0, 0, 1}, {P_LOOP_COUNT, 0, 0, 2},
-    {P_THRESHOLD, 0, 1, 0},   {P_LOOP_LEVEL, 0, 1, 1},
+    {P_THRESHOLD, 0, 1, 0},   {P_LOOP_LEVEL, 0, 1, 1}, {P_FADE, 0, 1, 2},
     {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
     {P_DELAY_CHAR, 1, 1, 0},
     {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
@@ -86,7 +90,7 @@ static constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB
 
 static uint8_t row_count(uint8_t page, uint8_t row)
 {
-    if (page == 0) return row == 0 ? 3 : 2;
+    if (page == 0) return 3;
     if (page == 1) return row == 0 ? 3 : 1;
     return row == 0 ? 3 : 0;
 }
@@ -99,7 +103,7 @@ static int32_t cell_x(uint8_t page, uint8_t row, uint8_t col)
 
 static uint8_t page_of(uint32_t param)
 {
-    return param <= P_LOOP_LEVEL ? 0u : param <= P_DELAY_CHAR ? 1u : 2u;
+    return param <= P_FADE ? 0u : param <= P_DELAY_CHAR ? 1u : 2u;
 }
 
 static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
@@ -228,11 +232,21 @@ static void store_save(AppState &s)
     (void)s.p->app_store_write(0u, &s.store, sizeof(s.store));
 }
 
+// App controls map onto the module's twelve parameters: FADE folds
+// into REC MODE (value = mode + fade * 2), later controls shift down.
 static void sync_all_dsp(AppState &s)
 {
     if (!s.dsp_ready) return;
-    for (uint32_t i = 0; i < P_COUNT; ++i)
-        s.fx.param(s.handle, i, s.store.values[i]);
+    for (uint32_t i = 0; i < P_COUNT; ++i) {
+        if (i == P_FADE) continue;
+        if (i == P_RECORD_MODE) {
+            s.fx.param(s.handle, 1u,
+                       s.store.values[P_RECORD_MODE] +
+                           s.store.values[P_FADE] * 2.0f);
+        } else {
+            s.fx.param(s.handle, i < P_FADE ? i : i - 1u, s.store.values[i]);
+        }
+    }
 }
 
 static void set_param(AppState &s, uint32_t index, float value)
@@ -241,7 +255,7 @@ static void set_param(AppState &s, uint32_t index, float value)
     value = clampf(value, kMin[index], kMax[index]);
     if (value == s.store.values[index]) return;
     s.store.values[index] = value;
-    if (s.dsp_ready) s.fx.param(s.handle, index, value);
+    if (s.dsp_ready) sync_all_dsp(s);
     store_save(s);
     s.dirty = true;
 }
@@ -322,7 +336,7 @@ static bool is_toggle(uint32_t param)
 
 static bool is_choice(uint32_t param)
 {
-    return param == P_RECORD_MODE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
+    return param == P_RECORD_MODE || param == P_FADE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
 }
 
 static void apply_turn(AppState &s, uint32_t param, int32_t detents)
@@ -353,19 +367,41 @@ static void apply_press(AppState &s, uint32_t param)
     set_param(s, param, kDef[param]);
 }
 
+// Turning walks the controls, then the PRESET page, then wraps:
+// past the last control enters PRESET at slot 1, past slot 8 returns
+// to the first control, and the reverse at the other end.
 static void move_selection(AppState &s, int32_t detents)
 {
-    int32_t sel = (int32_t)s.store.selected;
     while (detents != 0) {
-        sel = (sel + (detents > 0 ? 1 : (int32_t)P_COUNT - 1)) % (int32_t)P_COUNT;
-        detents += detents > 0 ? -1 : 1;
+        const int32_t step = detents > 0 ? 1 : -1;
+        detents -= step;
+        if (s.page == 3) {
+            const int32_t slot = (int32_t)s.store.preset_slot + step;
+            if (slot < 0) {
+                s.page = 2;
+                s.store.selected = (uint8_t)(P_COUNT - 1);
+            } else if (slot >= (int32_t)kPresetCount) {
+                s.page = 0;
+                s.store.selected = 0;
+            } else {
+                s.store.preset_slot = (uint8_t)slot;
+            }
+        } else {
+            const int32_t sel = (int32_t)s.store.selected + step;
+            if (sel < 0) {
+                s.page = 3;
+                s.store.preset_slot = (uint8_t)(kPresetCount - 1);
+            } else if (sel >= (int32_t)P_COUNT) {
+                s.page = 3;
+                s.store.preset_slot = 0;
+            } else {
+                s.store.selected = (uint8_t)sel;
+                s.page = page_of((uint32_t)sel);
+            }
+        }
     }
-    if (sel != (int32_t)s.store.selected) {
-        s.store.selected = (uint8_t)sel;
-        s.page = page_of((uint32_t)sel);
-        store_save(s);
-        s.dirty = true;
-    }
+    store_save(s);
+    s.dirty = true;
 }
 
 // Fixed CC map CC20..CC31 in parameter order. Knobs scale 0..127 over
@@ -444,9 +480,12 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
                         int32_t choice, uint32_t param, Mode m)
 {
     const char *const *choices = param == P_RECORD_MODE ? kModeChoices
+                                 : param == P_FADE ? kFadeChoices
                                  : param == P_DELAY_CHAR ? kCharChoices
                                                          : kTypeChoices;
-    const int32_t count = param == P_RECORD_MODE ? 2 : param == P_DELAY_CHAR ? 5 : 6;
+    const int32_t count = param == P_RECORD_MODE ? 2
+                          : param == P_FADE ? 13
+                          : param == P_DELAY_CHAR ? 5 : 6;
     const uint16_t line = ink(m, COL_INK);
     const int32_t top = cy - 12;
     if (choice < 0) choice = 0;
@@ -462,10 +501,10 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
             resona_ui_frame(ui, x, top, segW, 10, 1, COL_GRID);
         }
     }
-    text_c(ui, cx, cy + 18, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+    text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
     const char *txt = choices[choice];
     const uint32_t sc = text_w(2, txt) <= 72 ? 2 : 1;
-    text_c(ui, cx, cy + 30, sc, m == Rest ? COL_INK : line, txt);
+    text_c(ui, cx, cy + 18, sc, m == Rest ? COL_INK : line, txt);
 }
 
 static void draw_preset_page(AppState &s, const resona_ui *ui)
@@ -566,16 +605,7 @@ static void event(void *state, const resona_app_event *ev)
             if (in.input == RESONA_INPUT_SELECTOR) {
                 s->editing = false;
                 if (in.kind == RESONA_EVENT_TURN) {
-                    if (s->page == 3) {
-                        int32_t slot = (int32_t)s->store.preset_slot + in.value;
-                        slot %= (int32_t)kPresetCount;
-                        if (slot < 0) slot += (int32_t)kPresetCount;
-                        s->store.preset_slot = (uint8_t)slot;
-                        store_save(*s);
-                        s->dirty = true;
-                    } else {
-                        move_selection(*s, in.value);
-                    }
+                    move_selection(*s, in.value);
                 } else if (in.kind == RESONA_EVENT_CLICK) {
                     s->page = (uint8_t)((s->page + 1u) % 4u);
                     if (s->page < 3u) s->store.selected = kFirstParam[s->page];

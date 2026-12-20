@@ -41,12 +41,14 @@ LOOP page:
 4. THRESHOLD — minus 60 to minus 6 dB, default minus 36. Loudness line a note must cross to start a layer; also ends auto-mode phrases.
 5. LOOP LEVEL — 0 to 100 percent, default 80. Loop and tail loudness against live playing. Live dry never changed.
 
+6. **FADE** one selection: OFF; DECAY strong to light (repeats quieten); BUILD light to strong (repeats louden); EDGE UP light to strong (each repeat fades in); EDGE DOWN strong to light (each repeat fades out). Three steps per type. OFF keeps equal-level loops.
+
 DELAY page:
 
-6. DELAY TIME — 20 to 1,000 ms, default 50. Gap between repeats.
-7. DELAY TAIL — 0 to 3,000 ms, default 200. Total delay ending length. Zero is off.
-8. DELAY toggle — on/off, settings remembered.
-9. DELAY CHARACTER — selector, four options. Default TAPE.
+7. DELAY TIME — 20 to 1,000 ms, default 50. Gap between repeats.
+8. DELAY TAIL — 0 to 3,000 ms, default 200. Total delay ending length. Zero is off.
+9. DELAY toggle — on/off, settings remembered.
+10. DELAY CHARACTER — selector, four options. Default TAPE.
    - TAPE: repeats darken each time.
    - CLEAN: repeats identical, only quieter as the tail fades.
    - ANALOG: darker, slight pitch wobble.
@@ -54,7 +56,7 @@ DELAY page:
 
 REVERB page:
 
-10. REVERB TYPE — selector, six types, BigSky-style. Start type: Hall.
+11. REVERB TYPE — selector, six types, BigSky-style. Start type: Hall.
     - Room: small, close, short reflections.
     - Hall: warm, spacious, everyday default.
     - Plate: bright, smooth, studio-style.
@@ -62,7 +64,7 @@ REVERB page:
     - Cloud: slow, diffuse ambient wash.
     - Shimmer: wash with octave-up glow.
     - Type ideas and behaviour only. No Strymon name, no Strymon code.
-11. REVERB TAIL — range follows the type, screen always shows ms. Decay fills the tail time. Zero is off.
+12. REVERB TAIL — range follows the type, screen always shows ms. Decay fills the tail time. Zero is off.
     - Room: 0 to 2,000 ms, default 800.
     - Hall: 0 to 4,000 ms, default 1,000.
     - Plate: 0 to 4,000 ms, default 1,000.
@@ -70,7 +72,7 @@ REVERB page:
     - Cloud: 0 to 10,000 ms, default 3,000.
     - Shimmer: 0 to 10,000 ms, default 3,000.
     - Switching type keeps the ms value where the new range allows, clamped where it does not.
-12. REVERB toggle — on/off, settings remembered.
+13. REVERB toggle — on/off, settings remembered.
 
 Presets:
 
@@ -134,8 +136,8 @@ Reported by the Box with a reference module installed, 14 Dec 2026:
 3. No routing modes. Loops clean; delay and reverb in the tail only, in parallel.
 4. No overdub into a running loop. New notes always start new layers.
 5. Mono, one Box only. No stereo, no second Box.
-6. No MIDI learn. Fixed numbers only.
-7. No Box App in the first version. Module only; Box App is a future expansion.
+7. No MIDI learn. Fixed numbers only.
+8. No Box App in the first version. Module only; Box App is a future expansion.
 
 ## Reference figures checked
 
@@ -162,13 +164,13 @@ Typical reverb decay, checked 20 Dec 2026:
    - Added: delay and reverb toggles, settings remembered. LOCKED.
 5. REVERB TAIL — per-type ranges and defaults, Hall start. LOCKED.
    - Added: six reverb types, BigSky-style. LOCKED.
-6. THRESHOLD — minus 60 to minus 6 dB, default minus 36. LOCKED.
-7. LOOP LEVEL — 0–100 percent, default 80. LOCKED.
-8. Screen layout — pages LOOP, DELAY, REVERB, later PRESET added. LOCKED.
-9. Delay character — selector TAPE/CLEAN/ANALOG/PITCH, pitch stepping per repeat. LOCKED.
-10. Reverb character — decay fills tail time, types as described. LOCKED.
-11. Tails together — parallel, either can be off. LOCKED.
-12. MIDI — fixed numbers, no learn first version. LOCKED.
+7. THRESHOLD — minus 60 to minus 6 dB, default minus 36. LOCKED.
+8. LOOP LEVEL — 0–100 percent, default 80. LOCKED.
+9. Screen layout — pages LOOP, DELAY, REVERB, later PRESET added. LOCKED.
+10. Delay character — selector TAPE/CLEAN/ANALOG/PITCH, pitch stepping per repeat. LOCKED.
+11. Reverb character — decay fills tail time, types as described. LOCKED.
+12. Tails together — parallel, either can be off. LOCKED.
+13. MIDI — fixed numbers, no learn first version. LOCKED.
 13. Memory pool — 16 seconds total, mono. LOCKED.
 14. Exclusions — as listed above. LOCKED.
     - Added: preset save and load, 8 slots, own page, own storage. LOCKED, then moved to the future Box App expansion by decision 15.

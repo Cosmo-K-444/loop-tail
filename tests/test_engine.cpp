@@ -176,6 +176,41 @@ int main() {
         CHECK(rig.engine.activeLayers() >= 1, "pool full keeps playing");
     }
 
+    // Loop fade types: decay quietens later repeats, build loudens
+    // them, edge fades shape each repeat; all stay bounded.
+    {
+        auto peakIn = [](const std::vector<float>& v, float sr,
+                         float from, float to) {
+            float peak = 0.0f;
+            for (size_t i = (size_t)(from * sr);
+                 i < v.size() && i < (size_t)(to * sr); ++i)
+                peak = std::max(peak, std::fabs(v[i]));
+            return peak;
+        };
+        for (int mode = 1; mode <= 4; ++mode) {
+            Rig rig(16.0f);
+            Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 4;
+            p.delayOn = false; p.reverbOn = false;
+            p.loopFade = (LoopFade)mode; p.loopFadeAmount = 1.0f;
+            rig.engine.setParams(p);
+            auto out = rig.run(3.0f, true, 0.3f);
+            bool bounded = true;
+            for (float v : out)
+                if (!std::isfinite(v) || std::fabs(v) > 2.0f) bounded = false;
+            CHECK(bounded, "loop fade bounded");
+            if (mode == 1) {  // decay: repeat 4 quieter than repeat 1
+                CHECK(peakIn(out, kRate, 2.0f, 2.4f) <
+                      peakIn(out, kRate, 0.55f, 0.9f) * 0.5f,
+                      "decay quietens later repeats");
+            }
+            if (mode == 2) {  // build: repeat 4 louder than repeat 1
+                CHECK(peakIn(out, kRate, 2.0f, 2.4f) >
+                      peakIn(out, kRate, 0.55f, 0.9f) * 2.0f,
+                      "build loudens later repeats");
+            }
+        }
+    }
+
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",
                 failures);
     return failures ? 1 : 0;
