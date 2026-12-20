@@ -1,0 +1,163 @@
+// fold.h: packing TUNE, FADE strength and related values into the
+// module's twelve stored parameters, so Box preset slots save them.
+//
+// The module parameter limit is twelve and all twelve are in use.
+// Extra knobs therefore fold into existing stored values as exact
+// integer codes (float integers are exact below 2^24):
+//
+//   REC MODE    mode + FADE selection + 4 FADE strengths (5% steps)
+//   DELAY CHAR  character + CLOUD level + SHIMMER level (5% steps)
+//   REVERB TYPE type + ROOM level + HALL level (5% steps)
+//   OCTAVE      octave + PLATE level + SPRING level (5% steps)
+//   DELAY       on/off + SPRING boost + ANALOG boost (5% steps)
+//
+// New codes start at 1000. Old presets hold small values (REC MODE
+// 0..201, choices 0..5, octave -12..12, toggles 0..1) and decode
+// with default tuning and default FADE strengths, so old presets
+// keep their sound. The Box App shows real knobs on TUNE and FADE
+// pages. The standalone module screen shows the base choice only;
+// editing a folded control on the standalone screen writes the
+// old-style small value, which resets folded tuning for that
+// control group to defaults. That limit is stated in the docs.
+#ifndef FOLD_H
+#define FOLD_H
+
+#include <stdint.h>
+
+namespace fold {
+
+constexpr int kBase = 1000;
+// Tune knob order: room, hall, plate, spring, cloud, shimmer,
+// spring boost, analog boost. Percent, 5 percent steps, 0..200.
+constexpr int kTuneSteps = 41;  // 0,5,...,200
+constexpr float kTuneDefault[8] = {100.0f, 100.0f, 100.0f, 100.0f,
+                                   100.0f, 100.0f, 115.0f, 105.0f};
+// Fade strength order: decay, build, edge up, edge down. 0..1 in
+// 5 percent steps.
+constexpr int kFadeSteps = 21;  // 0,5,...,100 percent
+constexpr float kFadeDefault[4] = {0.55f, 0.50f, 0.50f, 0.55f};
+
+inline int quantize(float percent, int steps) {
+    int q = (int)(percent / 5.0f + 0.5f);
+    if (q < 0) q = 0;
+    if (q > steps - 1) q = steps - 1;
+    return q;
+}
+inline float dequantize_tune(int q) { return (float)q * 5.0f; }
+inline float dequantize_fade(int q) { return (float)q * 0.05f; }
+
+// REC MODE: code = 1000 + (packedFade * 10 + fadeSel * 2 + mode)
+inline float encode_rec_mode(int mode, int fadeSel,
+                             const float fadeStrength[4]) {
+    int packed = 0;
+    for (int i = 3; i >= 0; --i)
+        packed = packed * kFadeSteps + quantize(fadeStrength[i] * 100.0f,
+                                                kFadeSteps);
+    return (float)(kBase + packed * 10 + fadeSel * 2 + mode);
+}
+// Returns false for an old-style value; strengths then stay default.
+inline bool decode_rec_mode(float value, int& mode, int& fadeSel,
+                            float fadeStrength[4]) {
+    const int code = (int)(value + 0.5f);
+    if (code < kBase) {
+        // Old style: value = fadeKnob * 2 + mode, knob zones select
+        // the fade type. Strengths take defaults.
+        mode = code & 1;
+        const int knob = code / 2;
+        fadeSel = knob <= 4 ? 0 : knob <= 28 ? 1 : knob <= 52 ? 2
+                  : knob <= 76 ? 3 : 4;
+        for (int i = 0; i < 4; ++i) fadeStrength[i] = kFadeDefault[i];
+        return false;
+    }
+    int rest = code - kBase;
+    mode = rest & 1;
+    fadeSel = (rest / 2) % 5;
+    int packed = rest / 10;
+    for (int i = 0; i < 4; ++i) {
+        fadeStrength[i] = dequantize_fade(packed % kFadeSteps);
+        packed /= kFadeSteps;
+    }
+    return true;
+}
+
+// Choice + two tune knobs: code = 1000 + (packed * choices + choice)
+inline float encode_choice_tune(int choice, int choices,
+                                float tuneA, float tuneB) {
+    const int packed = quantize(tuneB, kTuneSteps) * kTuneSteps +
+                       quantize(tuneA, kTuneSteps);
+    return (float)(kBase + packed * choices + choice);
+}
+inline bool decode_choice_tune(float value, int choices, int& choice,
+                               float& tuneA, float& tuneB,
+                               float defaultA, float defaultB) {
+    const int code = (int)(value + 0.5f);
+    if (code < kBase) {
+        choice = code;
+        tuneA = defaultA;
+        tuneB = defaultB;
+        return false;
+    }
+    const int rest = code - kBase;
+    choice = rest % choices;
+    int packed = rest / choices;
+    tuneA = dequantize_tune(packed % kTuneSteps);
+    packed /= kTuneSteps;
+    tuneB = dequantize_tune(packed % kTuneSteps);
+    return true;
+}
+
+// OCTAVE: code = 1000 + (packed * 25 + (octave + 12))
+inline float encode_octave(float octave, float tuneA, float tuneB) {
+    int oct = (int)(octave + (octave >= 0.0f ? 0.5f : -0.5f)) + 12;
+    if (oct < 0) oct = 0;
+    if (oct > 24) oct = 24;
+    const int packed = quantize(tuneB, kTuneSteps) * kTuneSteps +
+                       quantize(tuneA, kTuneSteps);
+    return (float)(kBase + packed * 25 + oct);
+}
+inline bool decode_octave(float value, float& octave,
+                          float& tuneA, float& tuneB) {
+    const int code = (int)(value + 0.5f);
+    if (code < kBase) {
+        octave = value;
+        tuneA = kTuneDefault[2];
+        tuneB = kTuneDefault[3];
+        return false;
+    }
+    const int rest = code - kBase;
+    octave = (float)(rest % 25) - 12.0f;
+    int packed = rest / 25;
+    tuneA = dequantize_tune(packed % kTuneSteps);
+    packed /= kTuneSteps;
+    tuneB = dequantize_tune(packed % kTuneSteps);
+    return true;
+}
+
+// DELAY toggle: code = 1000 + (packed * 2 + on), boosts folded in.
+inline float encode_delay_on(bool on, float springBoost,
+                             float analogBoost) {
+    const int packed = quantize(analogBoost, kTuneSteps) * kTuneSteps +
+                       quantize(springBoost, kTuneSteps);
+    return (float)(kBase + packed * 2 + (on ? 1 : 0));
+}
+inline bool decode_delay_on(float value, bool& on,
+                            float& springBoost, float& analogBoost) {
+    const int code = (int)(value + 0.5f);
+    if (code < kBase) {
+        on = value >= 0.5f;
+        springBoost = kTuneDefault[6];
+        analogBoost = kTuneDefault[7];
+        return false;
+    }
+    const int rest = code - kBase;
+    on = (rest & 1) != 0;
+    int packed = rest / 2;
+    springBoost = dequantize_tune(packed % kTuneSteps);
+    packed /= kTuneSteps;
+    analogBoost = dequantize_tune(packed % kTuneSteps);
+    return true;
+}
+
+}  // namespace fold
+
+#endif

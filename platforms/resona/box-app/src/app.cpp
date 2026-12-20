@@ -1,21 +1,30 @@
-// app.cpp: Loop+Tail Box App v0.2.9 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.3.0 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
-// (org.looptail.resona). Four pages:
-//   page 0 LOOP:   REC TIME, REC MODE, LOOP COUNT / THRESHOLD, LOOP LEVEL
-//   page 1 DELAY:  DELAY TIME, DELAY TAIL, DELAY / DELAY CHAR
+// (org.looptail.resona). Six pages:
+//   page 0 LOOP:   REC TIME, REC MODE, LOOP COUNT / THRESHOLD, FADE
+//   page 1 DELAY:  DELAY TIME, TAIL, DELAY / DELAY CHAR, OCTAVE
 //   page 2 REVERB: REVERB TYPE, REVERB TAIL, REVERB
-//   page 3 PRESET: Box preset slots 1 to 50, save and load
+//   page 3 TUNE:   reverb type levels, SPRING boost, ANALOG boost
+//   page 4 FADE:   DECAY, BUILD, EDGE UP, EDGE DOWN strengths
+//   page 5 PRESET: Box preset slots 1 to 50, save and load
 // SELECTOR turn: move selection (pages follow); on PRESET, pick a slot
 //          click: next page
-// CUSTOMIZE turn: change value; click: default / toggle flip;
-//          on PRESET, click loads the slot, long saves into it
+// CUSTOMIZE turn: change value; click: jump to next control;
+//          long: reset control (toggle off); on PRESET, click loads
+//          the slot, long saves into it
 //
 // The App drives the Box preset chain: knobs write to the playing
 // preset effect, and the PRESET page loads and saves Box slots.
-// Raw MIDI arrives here: fixed CC map CC20..CC32 in parameter order,
-// program change 0..49 loads Box slots 1..50. Current values persist
-// in app_store; presets themselves live in the Box slots.
+// TUNE and FADE strength knobs fold into module stored values (see
+// ../../src/fold.h), so Box presets save them and old presets decode
+// with default tuning. Raw MIDI arrives here: fixed CC map CC20
+// upward in parameter order, existing numbers unchanged, program
+// change 0..49 loads Box slots 1..50. Current values persist in
+// app_store across updates; presets live in the Box slots. If the
+// playing preset is not Loop+Tail the screen warns in plain words
+// and knobs keep working; refusals are shown in plain words and a
+// failed load leaves the current preset playing.
 #include <resona/libc.h>
 #include <resona/math.h>
 #include <resona/platform.h>
@@ -23,10 +32,13 @@
 #include <resona/rgb.h>
 #include <resona/ui.h>
 
+#include "../../src/fold.h"
+
 namespace {
 
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
-static constexpr uint16_t kStoreVersion = 5u;
+static constexpr uint16_t kStoreVersion = 6u;
+static constexpr uint32_t kOldCount = 13u;  // controls before TUNE/FADE pages
 static constexpr uint32_t kPresetCount = RESONA_PROGRAM_PRESETS;  // 50 Box slots
 
 enum Param : uint32_t {
@@ -43,22 +55,50 @@ enum Param : uint32_t {
     P_REVERB_TYPE,
     P_REVERB_TAIL,
     P_REVERB_ON,
+    // Appended after the original thirteen so existing MIDI CC
+    // numbers do not shift. New knobs take CC33 upward.
+    P_TUNE_ROOM,
+    P_TUNE_HALL,
+    P_TUNE_PLATE,
+    P_TUNE_SPRING,
+    P_TUNE_CLOUD,
+    P_TUNE_SHIMMER,
+    P_TUNE_SPRING_BOOST,
+    P_TUNE_ANALOG_BOOST,
+    P_FADE_DECAY,
+    P_FADE_BUILD,
+    P_FADE_EDGE_UP,
+    P_FADE_EDGE_DN,
     P_COUNT,
 };
 
-static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 50.0f,
-                                        200.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
-static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 1.0f,
-                                        0.0f, 0.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0.0f};
-static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 200.0f,
-                                        10000.0f, 1.0f, 4.0f, 12.0f, 5.0f, 10000.0f, 1.0f};
+static constexpr float kDef[P_COUNT] = {
+    2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 50.0f, 200.0f, 1.0f, 0.0f, 0.0f,
+    1.0f, 1000.0f, 1.0f,
+    100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 115.0f, 105.0f,
+    55.0f, 50.0f, 50.0f, 55.0f};
+static constexpr float kMin[P_COUNT] = {
+    0.5f, 0.0f, 0.0f, -60.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -12.0f,
+    0.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 0.0f};
+static constexpr float kMax[P_COUNT] = {
+    8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 200.0f, 10000.0f, 1.0f, 4.0f, 12.0f,
+    5.0f, 10000.0f, 1.0f,
+    200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f,
+    100.0f, 100.0f, 100.0f, 100.0f};
 static const char *const kNames[P_COUNT] = {
     "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "FADE",
     "DELAY TIME", "TAIL", "DELAY", "DELAY CHAR", "OCTAVE",
     "REVERB TYPE", "REVERB TAIL", "REVERB",
+    "ROOM", "HALL", "PLATE", "SPRING", "CLOUD", "SHIMMER",
+    "SPRING BST", "ANALOG BST",
+    "DECAY", "BUILD", "EDGE UP", "EDGE DN",
 };
 static const char *const kUnits[P_COUNT] = {
     "s", "", "", "dB", "", "ms", "ms", "", "", "", "", "ms", "",
+    "%", "%", "%", "%", "%", "%", "%", "%",
+    "%", "%", "%", "%",
 };
 static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
 static const char *const kFadeChoices[5] = {"OFF", "DECAY", "BUILD", "EDGE UP", "EDGE DN"};
@@ -77,26 +117,40 @@ static constexpr Cell kCells[P_COUNT] = {
     {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
     {P_DELAY_CHAR, 1, 1, 0},  {P_OCTAVE, 1, 1, 1},
     {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
+    {P_TUNE_ROOM, 3, 0, 0},   {P_TUNE_HALL, 3, 0, 1},
+    {P_TUNE_PLATE, 3, 0, 2},  {P_TUNE_SPRING, 3, 0, 3},
+    {P_TUNE_CLOUD, 3, 1, 0},  {P_TUNE_SHIMMER, 3, 1, 1},
+    {P_TUNE_SPRING_BOOST, 3, 1, 2}, {P_TUNE_ANALOG_BOOST, 3, 1, 3},
+    {P_FADE_DECAY, 4, 0, 0},  {P_FADE_BUILD, 4, 0, 1},
+    {P_FADE_EDGE_UP, 4, 0, 2}, {P_FADE_EDGE_DN, 4, 0, 3},
 };
 static constexpr int32_t kRowY[2] = {52, 114};
-static constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB_TYPE};
+static constexpr uint8_t kFirstParam[5] = {
+    P_RECORD_TIME, P_DELAY_TIME, P_REVERB_TYPE, P_TUNE_ROOM, P_FADE_DECAY};
 
 static uint8_t row_count(uint8_t page, uint8_t row)
 {
     if (page == 0) return row == 0 ? 3 : 2;
     if (page == 1) return row == 0 ? 3 : 2;
+    if (page == 3) return 4;
+    if (page == 4) return row == 0 ? 4 : 0;
     return row == 0 ? 3 : 0;
 }
 
 static int32_t cell_x(uint8_t page, uint8_t row, uint8_t col)
 {
     const int32_t n = row_count(page, row);
+    if (n >= 4) return 48 + 75 * (int32_t)col;
     return 160 - 40 * (n - 1) + 80 * (int32_t)col;
 }
 
 static uint8_t page_of(uint32_t param)
 {
-    return param <= P_FADE ? 0u : param <= P_OCTAVE ? 1u : 2u;
+    if (param <= P_FADE) return 0u;
+    if (param <= P_OCTAVE) return 1u;
+    if (param <= P_REVERB_ON) return 2u;
+    if (param <= P_TUNE_ANALOG_BOOST) return 3u;
+    return 4u;
 }
 
 static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
@@ -159,8 +213,16 @@ struct LtStore {
     float values[P_COUNT];
 };
 
-// Version 4 layout, read once to carry current values forward. The
-// internal presets in it are dropped: presets live in Box slots now.
+// Older layouts, read once to carry current values forward across
+// updates. Settings reset only if the store is corrupt, with a
+// plain-words message on screen.
+struct LtStoreV5 {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t selected;
+    uint8_t preset_slot;
+    float values[kOldCount];
+};
 struct LtStoreV4 {
     uint32_t magic;
     uint16_t version;
@@ -168,8 +230,8 @@ struct LtStoreV4 {
     uint8_t preset_slot;
     uint8_t preset_used;
     uint8_t current_preset;
-    float values[P_COUNT];
-    float presets[8][P_COUNT];
+    float values[kOldCount];
+    float presets[8][kOldCount];
 };
 
 struct AppState {
@@ -184,12 +246,17 @@ struct AppState {
     uint32_t job_slot;
     int job_error;         // last preset job result, 0 = ok/none
     LtStore store;
-    uint8_t page;  // 0 LOOP, 1 DELAY, 2 REVERB, 3 PRESET
+    uint8_t page;  // 0 LOOP, 1 DELAY, 2 REVERB, 3 TUNE, 4 FADE, 5 PRESET
     bool editing;
     bool dirty;
     uint8_t meter_in;   // platform meter levels 0..9
     uint8_t meter_out;
     uint32_t frame_count;
+    char message[64];      // plain-words message line
+    uint32_t message_frames;
+    bool limiter_hit;      // exact flag read back from the module
+    uint32_t limiter_frames;
+    bool sync_failed;      // last knob write refused by platform
 };
 
 static float clampf(float v, float lo, float hi)
@@ -247,63 +314,165 @@ static void store_save(AppState &s)
     (void)s.p->app_store_write(0u, &s.store, sizeof(s.store));
 }
 
-// App controls map onto the module's twelve parameters: FADE folds
-// into REC MODE (value = mode + fadeKnob * 2), later controls shift
-// down. Knobs write to the playing Box preset effect.
-static const float kFadeKnob[5] = {0.0f, 16.0f, 40.0f, 64.0f, 88.0f};
+static void set_message(AppState &s, const char *text)
+{
+    int i = 0;
+    for (; text[i] && i < 63; ++i) s.message[i] = text[i];
+    s.message[i] = '\0';
+    s.message_frames = 240u;  // about eight seconds at 30 fps
+    s.dirty = true;
+}
 
+// App controls map onto the module's twelve parameters. FADE
+// selection and strengths fold into REC MODE, TUNE knobs fold into
+// DELAY CHAR, REVERB TYPE, OCTAVE and DELAY (see fold.h), so Box
+// presets save them. Knobs write to the playing preset effect and
+// keep working with a warning if it is not Loop+Tail.
 static float module_value(const AppState &s, uint32_t module_index)
 {
-    if (module_index == 1u) {  // REC MODE with FADE folded in
-        const int fadeSel = (int)(s.store.values[P_FADE] + 0.5f);
-        return kFadeKnob[fadeSel < 0 ? 0 : fadeSel > 4 ? 4 : fadeSel] * 2.0f +
-               s.store.values[P_RECORD_MODE];
+    const float *v = s.store.values;
+    switch (module_index) {
+        case 1u: {  // REC MODE + FADE selection + strengths
+            float strengths[4] = {v[P_FADE_DECAY] * 0.01f,
+                                  v[P_FADE_BUILD] * 0.01f,
+                                  v[P_FADE_EDGE_UP] * 0.01f,
+                                  v[P_FADE_EDGE_DN] * 0.01f};
+            return fold::encode_rec_mode(
+                (int)(v[P_RECORD_MODE] + 0.5f),
+                (int)(v[P_FADE] + 0.5f), strengths);
+        }
+        case 6u:  // DELAY toggle + boosts
+            return fold::encode_delay_on(v[P_DELAY_ON] >= 0.5f,
+                                         v[P_TUNE_SPRING_BOOST],
+                                         v[P_TUNE_ANALOG_BOOST]);
+        case 7u:  // DELAY CHAR + cloud/shimmer levels
+            return fold::encode_choice_tune(
+                (int)(v[P_DELAY_CHAR] + 0.5f), 5,
+                v[P_TUNE_CLOUD], v[P_TUNE_SHIMMER]);
+        case 8u:  // OCTAVE + plate/spring levels
+            return fold::encode_octave(v[P_OCTAVE], v[P_TUNE_PLATE],
+                                       v[P_TUNE_SPRING]);
+        case 9u:  // REVERB TYPE + room/hall levels
+            return fold::encode_choice_tune(
+                (int)(v[P_REVERB_TYPE] + 0.5f), 6,
+                v[P_TUNE_ROOM], v[P_TUNE_HALL]);
+        default:
+            return v[module_index < P_FADE ? module_index
+                                           : module_index + 1u];
     }
-    return s.store.values[module_index < P_FADE ? module_index : module_index + 1u];
 }
 
 static void sync_all_dsp(AppState &s)
 {
-    if (!s.dsp_ready) return;
-    for (uint32_t i = 0; i < 12u; ++i)
-        (void)s.p->program_effect_param_set(0u, i, module_value(s, i));
+    bool failed = false;
+    for (uint32_t i = 0; i < 12u; ++i) {
+        if (s.p->program_effect_param_set(0u, i, module_value(s, i)) !=
+            RESONA_OK)
+            failed = true;
+    }
+    if (failed && !s.sync_failed)
+        set_message(s, "KNOB NOT APPLIED - SOUND UNCHANGED");
+    s.sync_failed = failed;
+}
+
+static float reverb_tail_max(float type)
+{
+    static constexpr float kMaxTail[6] = {2000.0f, 4000.0f, 4000.0f,
+                                          3000.0f, 10000.0f, 10000.0f};
+    int t = (int)(type + 0.5f);
+    if (t < 0) t = 0;
+    if (t > 5) t = 5;
+    return kMaxTail[t];
 }
 
 static void set_param(AppState &s, uint32_t index, float value)
 {
     if (index >= P_COUNT) return;
     value = clampf(value, kMin[index], kMax[index]);
+    // TUNE and FADE strength knobs move in 5 percent steps, the
+    // folded storage step. The screen shows the true stored value.
+    if (index >= P_TUNE_ROOM)
+        value = (float)fold::quantize(value, fold::kTuneSteps) * 5.0f;
     if (value == s.store.values[index]) return;
     s.store.values[index] = value;
-    if (s.dsp_ready) sync_all_dsp(s);
+    if (index == P_REVERB_TYPE) {
+        // Clamp tail to the new type range; screen shows the
+        // clamped true value, nothing changes silently.
+        s.store.values[P_REVERB_TAIL] =
+            clampf(s.store.values[P_REVERB_TAIL], 0.0f,
+                   reverb_tail_max(value));
+    }
+    sync_all_dsp(s);
     store_save(s);
     s.dirty = true;
 }
 
-// Read the playing preset back into the thirteen controls, unfolding
-// FADE from REC MODE. The playing preset is the truth after a load.
+static void vals_clamp_tail(AppState &s)
+{
+    s.store.values[P_REVERB_TAIL] =
+        clampf(s.store.values[P_REVERB_TAIL], 0.0f,
+               reverb_tail_max(s.store.values[P_REVERB_TYPE]));
+}
+
+// Read the playing preset back into the controls, unfolding TUNE
+// and FADE strengths. Old presets decode with default tuning. The
+// playing preset is the truth after a load. A failed read shows a
+// plain-words message; sound keeps playing either way.
 static void readback_values(AppState &s)
 {
-    if (!s.dsp_ready) return;
+    bool failed = false;
     for (uint32_t i = 0; i < 12u; ++i) {
         float v = 0.0f;
-        if (s.p->program_effect_param_get(0u, i, &v) != RESONA_OK) continue;
+        if (s.p->program_effect_param_get(0u, i, &v) != RESONA_OK) {
+            failed = true;
+            continue;
+        }
+        float *vals = s.store.values;
         if (i == 1u) {
-            const int combined = (int)(v + 0.5f);
-            s.store.values[P_RECORD_MODE] = (combined & 1) ? 1.0f : 0.0f;
-            const int knob = combined / 2;
-            int best = 0;
-            for (int f = 1; f < 5; ++f) {
-                const float d = knob - kFadeKnob[f];
-                const float bd = knob - kFadeKnob[best];
-                if ((d < 0 ? -d : d) < (bd < 0 ? -bd : bd)) best = f;
-            }
-            s.store.values[P_FADE] = (float)best;
+            int mode = 0, fadeSel = 0;
+            float strengths[4];
+            fold::decode_rec_mode(v, mode, fadeSel, strengths);
+            vals[P_RECORD_MODE] = (float)mode;
+            vals[P_FADE] = (float)fadeSel;
+            for (int f = 0; f < 4; ++f)
+                vals[P_FADE_DECAY + f] = strengths[f] * 100.0f;
+        } else if (i == 6u) {
+            bool on = true;
+            fold::decode_delay_on(v, on, vals[P_TUNE_SPRING_BOOST],
+                                  vals[P_TUNE_ANALOG_BOOST]);
+            vals[P_DELAY_ON] = on ? 1.0f : 0.0f;
+        } else if (i == 7u) {
+            int choice = 0;
+            fold::decode_choice_tune(v, 5, choice, vals[P_TUNE_CLOUD],
+                                     vals[P_TUNE_SHIMMER],
+                                     fold::kTuneDefault[4],
+                                     fold::kTuneDefault[5]);
+            vals[P_DELAY_CHAR] = clampf((float)choice, 0.0f, 4.0f);
+        } else if (i == 8u) {
+            fold::decode_octave(v, vals[P_OCTAVE], vals[P_TUNE_PLATE],
+                                vals[P_TUNE_SPRING]);
+            vals[P_OCTAVE] = clampf(vals[P_OCTAVE], -12.0f, 12.0f);
+        } else if (i == 9u) {
+            int choice = 0;
+            fold::decode_choice_tune(v, 6, choice, vals[P_TUNE_ROOM],
+                                     vals[P_TUNE_HALL],
+                                     fold::kTuneDefault[0],
+                                     fold::kTuneDefault[1]);
+            vals[P_REVERB_TYPE] = clampf((float)choice, 0.0f, 5.0f);
+        } else if (i == 11u) {
+            // Strip the limiter-hit quarter unit if present.
+            const int whole = (int)v;
+            vals[P_REVERB_ON] = (v - (float)whole >= 0.2f)
+                ? clampf((float)whole, 0.0f, 1.0f)
+                : clampf(v, 0.0f, 1.0f);
         } else {
             const uint32_t idx = i < P_FADE ? i : i + 1u;
-            s.store.values[idx] = clampf(v, kMin[idx], kMax[idx]);
+            vals[idx] = clampf(v, kMin[idx], kMax[idx]);
         }
     }
+    vals_clamp_tail(s);
+    if (failed)
+        set_message(s, "READBACK FAILED - SCREEN MAY DIFFER");
     store_save(s);
     s.dirty = true;
 }
@@ -316,9 +485,10 @@ static bool name_is_loop_tail(const char *name)
     return name[9] == '\0';
 }
 
-// The App drives the Box preset chain. It never switches slots on its
-// own: if the playing preset is not the Loop+Tail module, the screen
-// says so plainly and knobs do not write into another effect.
+// The App drives the Box preset chain. It never switches slots on
+// its own. If the playing preset is not the Loop+Tail module, the
+// screen warns in plain words and knobs keep working; nothing
+// fails closed.
 static void refresh_chain(AppState &s)
 {
     resona_chain_view view{};
@@ -359,6 +529,9 @@ static void submit_job(AppState &s, uint32_t action, uint32_t slot,
     const int id = s.p->program_submit(action, slot, name, 0u);
     if (id <= 0) {
         s.job_error = id;
+        set_message(s, id == -3
+            ? "NOT ENOUGH MEMORY - PRESET NOT LOADED"
+            : "PRESET REFUSED - CURRENT PRESET KEEPS PLAYING");
         s.dirty = true;
         return;
     }
@@ -371,9 +544,13 @@ static void submit_job(AppState &s, uint32_t action, uint32_t slot,
 
 static void load_preset(AppState &s, uint32_t slot)
 {
-    if (slot >= kPresetCount) return;
+    if (slot >= kPresetCount) {
+        set_message(s, "SLOT OUT OF RANGE - NOT LOADED");
+        return;
+    }
     if (!slot_used(s, slot, nullptr)) {
         s.job_error = 0;
+        set_message(s, "SLOT EMPTY - NOT LOADED");
         s.dirty = true;
         return;
     }
@@ -382,7 +559,12 @@ static void load_preset(AppState &s, uint32_t slot)
 
 static void save_preset(AppState &s, uint32_t slot)
 {
-    if (slot >= kPresetCount || !s.dsp_ready) return;
+    if (slot >= kPresetCount) {
+        set_message(s, "SLOT OUT OF RANGE - NOT SAVED");
+        return;
+    }
+    if (!s.dsp_ready)
+        set_message(s, "SAVING - NOT LOOP+TAIL PLAYING");
     resona_preset_info info{};
     const bool used = slot_used(s, slot, &info);
     // Keep the slot name when overwriting; name new saves Loop+Tail.
@@ -403,12 +585,21 @@ static void poll_job(AppState &s)
     if (job.state == RESONA_PROGRAM_COMPLETE) {
         s.job_id = 0u;
         s.job_error = job.result;
+        if (job.result != 0)
+            set_message(s, job.result == -3
+                ? "NOT ENOUGH MEMORY - PRESET NOT LOADED"
+                : "PRESET REFUSED - CURRENT PRESET KEEPS PLAYING");
         refresh_chain(s);
         readback_values(s);
     } else if (job.state == RESONA_PROGRAM_FAILED ||
                job.state == RESONA_PROGRAM_CANCELLED) {
         s.job_id = 0u;
         s.job_error = job.result ? job.result : -1;
+        // A failed load never fails closed: the current preset
+        // keeps playing and knobs keep working.
+        set_message(s, s.job_error == -3
+            ? "NOT ENOUGH MEMORY - PRESET NOT LOADED"
+            : "LOAD FAILED - CURRENT PRESET KEEPS PLAYING");
         refresh_chain(s);
     }
     s.dirty = true;
@@ -434,18 +625,22 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
     // One click, one step: ignore the raw detent count.
     static constexpr float kStep[P_COUNT] = {
         0.1f, 1.0f, 1.0f, 1.0f, 1.0f, 5.0f,
-        100.0f, 1.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f};
+        100.0f, 1.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f,
+        5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f,
+        5.0f, 5.0f, 5.0f, 5.0f};
     const float dir = detents > 0 ? 1.0f : -1.0f;
     set_param(s, param, s.store.values[param] + kStep[param] * dir);
 }
 
+// CUSTOMIZE click jumps to the next control. It never resets a
+// value; long-press reset is the separate approved gesture.
 static void apply_press(AppState &s, uint32_t param)
 {
-    if (is_toggle(param)) {
-        set_param(s, param, s.store.values[param] >= 0.5f ? 0.0f : 1.0f);
-        return;
-    }
-    set_param(s, param, kDef[param]);
+    (void)param;
+    s.store.selected = (uint8_t)((s.store.selected + 1u) % P_COUNT);
+    s.page = page_of(s.store.selected);
+    store_save(s);
+    s.dirty = true;
 }
 
 // Turning walks the controls, then the PRESET page, then wraps:
@@ -456,10 +651,10 @@ static void move_selection(AppState &s, int32_t detents)
     while (detents != 0) {
         const int32_t step = detents > 0 ? 1 : -1;
         detents -= step;
-        if (s.page == 3) {
+        if (s.page == 5) {
             const int32_t slot = (int32_t)s.store.preset_slot + step;
             if (slot < 0) {
-                s.page = 2;
+                s.page = 4;
                 s.store.selected = (uint8_t)(P_COUNT - 1);
             } else if (slot >= (int32_t)kPresetCount) {
                 s.page = 0;
@@ -470,10 +665,10 @@ static void move_selection(AppState &s, int32_t detents)
         } else {
             const int32_t sel = (int32_t)s.store.selected + step;
             if (sel < 0) {
-                s.page = 3;
+                s.page = 5;
                 s.store.preset_slot = (uint8_t)(kPresetCount - 1);
             } else if (sel >= (int32_t)P_COUNT) {
-                s.page = 3;
+                s.page = 5;
                 s.store.preset_slot = 0;
             } else {
                 s.store.selected = (uint8_t)sel;
@@ -485,7 +680,8 @@ static void move_selection(AppState &s, int32_t detents)
     s.dirty = true;
 }
 
-// Fixed CC map CC20..CC31 in parameter order. Knobs scale 0..127 over
+// Fixed CC map CC20 upward in parameter order, existing numbers
+// unchanged, TUNE and FADE knobs CC33..CC44. Knobs scale 0..127 over
 // their range; choices divide the range; toggles switch at 64.
 static void apply_cc(AppState &s, uint8_t cc, uint8_t value)
 {
@@ -636,7 +832,8 @@ static void draw_preset_page(AppState &s, const resona_ui *ui)
 // input level vertical on the right edge. Simple bars, no peak hold,
 // red near the top. Levels come from the platform meters() call,
 // which reports 0..9 for input and output.
-static void draw_meter_bar(const resona_ui *ui, int32_t x, uint8_t level)
+static void draw_meter_bar(const resona_ui *ui, int32_t x, uint8_t level,
+                           bool limiter_red = false)
 {
     const int32_t top = 34;
     const int32_t seg_h = 11;
@@ -644,8 +841,12 @@ static void draw_meter_bar(const resona_ui *ui, int32_t x, uint8_t level)
     for (int32_t i = 0; i < 9; ++i) {
         const int32_t y = top + (8 - i) * (seg_h + gap);
         const bool lit = (int32_t)level > i;
-        const uint16_t c = !lit ? COL_GRID
-                           : i >= 7 ? COL_RED : COL_CYAN;
+        // Top output segment is red only on the exact limiter-hit
+        // flag from the module, held briefly so it can be seen.
+        const bool red = limiter_red && i == 8;
+        const uint16_t c = red ? COL_RED
+                           : !lit ? COL_GRID
+                           : i >= 7 ? COL_YELLOW : COL_CYAN;
         ui->rect(ui->ctx, x, y, 4, seg_h, c);
     }
 }
@@ -658,17 +859,19 @@ static void draw_screen(AppState &s)
     if (!ui || !px) return;
     (void)px;
     (void)stride;
-    static const char *const kTitles[4] = {
+    static const char *const kTitles[6] = {
         "LOOP+TAIL - LOOP", "LOOP+TAIL - DELAY",
-        "LOOP+TAIL - REVERB", "LOOP+TAIL - PRESET",
+        "LOOP+TAIL - REVERB", "LOOP+TAIL - TUNE",
+        "LOOP+TAIL - FADE", "LOOP+TAIL - PRESET",
     };
-    static const char *const kCounters[4] = {"1/4", "2/4", "3/4", "4/4"};
+    static const char *const kCounters[6] = {
+        "1/6", "2/6", "3/6", "4/6", "5/6", "6/6"};
     ui->clear(ui->ctx, COL_BG);
     ui->text(ui->ctx, 8, 6, 2, COL_INK, kTitles[s.page]);
     ui->text(ui->ctx, 312 - text_w(1, kCounters[s.page]), 8, 1, COL_MUTED,
              kCounters[s.page]);
     resona_ui_dotline(ui, 8, 28, 311, 28, 3, COL_GRID);
-    if (s.page == 3) {
+    if (s.page == 5) {
         draw_preset_page(s, ui);
     } else {
         for (uint32_t i = 0; i < P_COUNT; ++i) {
@@ -687,7 +890,9 @@ static void draw_screen(AppState &s)
             }
         }
     }
-    if (!s.dsp_ready) {
+    if (s.message_frames > 0 && s.message[0]) {
+        text_c(ui, 160, 162, 1, COL_YELLOW, s.message);
+    } else if (!s.dsp_ready) {
         ui->rect(ui->ctx, 8, 158, 304, 12, COL_RED);
         char warn[64];
         if (s.playing_name[0])
@@ -700,15 +905,16 @@ static void draw_screen(AppState &s)
         text_c(ui, 160, 162, 1, COL_YELLOW,
                s.job_action == RESONA_PROGRAM_SAVE ? "SAVING..." : "LOADING...");
     } else if (s.job_error) {
-        char warn[64];
-        s.p->format(warn, sizeof(warn), "PRESET JOB ERROR %d", s.job_error);
-        text_c(ui, 160, 162, 1, COL_RED, warn);
-    } else if (s.page == 3) {
+        text_c(ui, 160, 162, 1, COL_RED,
+               s.job_error == -3
+                   ? "NOT ENOUGH MEMORY - PRESET NOT LOADED"
+                   : "LOAD FAILED - CURRENT PRESET KEEPS PLAYING");
+    } else if (s.page == 5) {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL pick - CUST load - long save");
     } else {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL select - CUST change");
     }
-    draw_meter_bar(ui, 0, s.meter_out);
+    draw_meter_bar(ui, 0, s.meter_out, s.limiter_frames > 0);
     draw_meter_bar(ui, 316, s.meter_in);
     s.p->screen_present(0, 0, 320, 172);
     s.dirty = false;
@@ -732,6 +938,11 @@ static int init(void *state, const resona_platform *platform)
     s->meter_in = 0u;
     s->meter_out = 0u;
     s->frame_count = 0u;
+    s->message[0] = '\0';
+    s->message_frames = 0u;
+    s->limiter_hit = false;
+    s->limiter_frames = 0u;
+    s->sync_failed = false;
     store_load(*s);
     s->page = page_of(s->store.selected);
     refresh_chain(*s);
@@ -753,13 +964,13 @@ static void event(void *state, const resona_app_event *ev)
                 if (in.kind == RESONA_EVENT_TURN) {
                     move_selection(*s, in.value);
                 } else if (in.kind == RESONA_EVENT_CLICK) {
-                    s->page = (uint8_t)((s->page + 1u) % 4u);
-                    if (s->page < 3u) s->store.selected = kFirstParam[s->page];
+                    s->page = (uint8_t)((s->page + 1u) % 6u);
+                    if (s->page < 5u) s->store.selected = kFirstParam[s->page];
                     store_save(*s);
                     s->dirty = true;
                 }
             } else if (in.input == RESONA_INPUT_CUSTOMIZE) {
-                if (s->page == 3) {
+                if (s->page == 5) {
                     s->editing = false;
                     if (s->confirm_save) {
                         // Approved guard: warn before overwriting a used
@@ -824,7 +1035,7 @@ static void event(void *state, const resona_app_event *ev)
             break;
         }
         case RESONA_APP_EV_AUDIO: {
-            if (s->dsp_ready) sync_all_dsp(*s);
+            sync_all_dsp(*s);
             break;
         }
         default:
@@ -837,6 +1048,22 @@ static void frame(void *state, uint32_t ms)
     AppState *s = static_cast<AppState *>(state);
     (void)ms;
     poll_job(*s);
+    if (s->message_frames > 0 && --s->message_frames == 0) s->dirty = true;
+    if (s->limiter_frames > 0 && --s->limiter_frames == 0) s->dirty = true;
+    // Exact limiter-hit flag: module adds a quarter unit to the
+    // REVERB toggle readback while the limiter is rounding.
+    if ((s->frame_count % 3u) == 0u) {
+        float v = 0.0f;
+        if (s->p->program_effect_param_get(0u, 11u, &v) == RESONA_OK) {
+            const int whole = (int)v;
+            const bool hit = (v - (float)whole) >= 0.2f;
+            if (hit) {
+                if (s->limiter_frames == 0) s->dirty = true;
+                s->limiter_frames = 15u;  // brief hold, about 0.5 s
+            }
+            s->limiter_hit = hit;
+        }
+    }
     // Meters refresh about ten times a second (frame runs about
     // thirty times a second), redrawn only when a level changed.
     if ((++s->frame_count % 3u) == 0u && s->p->meters) {

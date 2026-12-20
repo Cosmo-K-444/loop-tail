@@ -1,11 +1,13 @@
 # Resona
 
-LIVTRA Resona Box wrapper: sound module around the shared core, running inside the factory app. Module only for the first version; a Box App is a future expansion.
+LIVTRA Resona Box wrapper: sound module plus Box App around the shared core.
 
-- `resona.project.json` — module project, id `org.looptail.resona`, version 0.1.0.
-- `src/main.cpp` — module glue, one PSRAM pool buffer (16 seconds mono, 16-bit compact storage).
-- `src/params.h` — the twelve parameters in design order; pitch direction folds into the delay character choice.
-- `src/ui.cpp` — three pages LOOP / DELAY / REVERB, status line with layers active and maximum.
+- `resona.project.json` — module project, id `org.looptail.resona`, version 0.3.0.
+- `src/main.cpp` — module glue, one PSRAM pool buffer (16 seconds mono, 16-bit compact storage), dry passthrough if buffers are unavailable.
+- `src/params.h` — the twelve module parameters. Extra TUNE and FADE strength knobs fold into stored values; see `src/fold.h`.
+- `src/fold.h` — exact packing for folded values, with old-preset defaults.
+- `src/ui.cpp` — standalone module screen, three pages LOOP / DELAY / REVERB, status line with layers active and maximum. Folded controls show base choices only.
+- `box-app/` — Box App with LOOP, DELAY, REVERB, TUNE, FADE and PRESET pages.
 - `src/engine_glue.cpp` — compiles the shared core from `../../core`.
 
-Status: wrapper written; build and hardware check pending.
+Status: version 0.3.0 built in staging, not installed.

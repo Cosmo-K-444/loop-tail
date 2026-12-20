@@ -191,7 +191,8 @@ int main() {
             Rig rig(16.0f);
             Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 4;
             p.delayOn = false; p.reverbOn = false;
-            p.loopFade = (LoopFade)mode; p.loopFadeAmount = 1.0f;
+            p.loopFade = (LoopFade)mode;
+            for (int f = 0; f < 4; ++f) p.fadeStrength[f] = 1.0f;
             rig.engine.setParams(p);
             auto out = rig.run(3.0f, true, 0.3f);
             bool bounded = true;
@@ -234,7 +235,7 @@ int main() {
         }
         std::printf("preset48 peak %.3f maxJump %.3f last %.3fs\n",
                     peak, maxJump, last / kRate);
-        CHECK(peak < 0.95f, "preset48 peak keeps safety margin");
+        CHECK(peak <= 0.951f, "preset48 peak at or below limiter ceiling");
         CHECK(maxJump < 0.10f, "preset48 no abrupt jump");
         CHECK(std::fabs(out[last]) < 0.002f &&
               std::fabs(out[n - 1]) < 0.0005f,
@@ -260,7 +261,7 @@ int main() {
         float peak = 0.0f;
         for (float v : out) peak = std::max(peak, std::fabs(v));
         std::printf("stacked4 peak %.3f\n", peak);
-        CHECK(peak < 0.95f, "stacked layers peak below full scale");
+        CHECK(peak <= 0.951f, "stacked layers peak at or below limiter ceiling");
     }
 
     // Reverb type switch during sound: bounded, finite, dry survives.
@@ -279,7 +280,7 @@ int main() {
             if (!std::isfinite(v)) ok = false;
             peak = std::max(peak, std::fabs(v));
         }
-        CHECK(ok && peak > 0.05f && peak < 0.95f,
+        CHECK(ok && peak > 0.05f && peak <= 0.951f,
               "reverb type switch bounded and audible");
         (void)out1;
     }
@@ -297,6 +298,123 @@ int main() {
         rig.engine.process(in2.data(), out2.data(), 48000);
         CHECK(finite && std::fabs(out2[24000]) > 0.001f,
               "bad values do not silence dry");
+    }
+
+
+    // Loud valid stack is never zeroed by a guard; limiter flag sets.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 4;
+        rig.engine.setParams(p);
+        int n = (int)(4.0f * kRate);
+        std::vector<float> in(n, 0.0f), out(n, 0.0f);
+        for (int k = 0; k < 4; ++k) {
+            int start = (int)(k * 0.5f * kRate);
+            for (int i = 0; i < (int)kRate && start + i < n; ++i) {
+                float tt = i / kRate;
+                in[start + i] += 0.95f * std::exp(-tt * 1.5f) *
+                    std::sin(2.0f * 3.14159265f * 220.0f * tt);
+            }
+        }
+        bool sawLimiter = false;
+        float peak = 0.0f;
+        int zeroRun = 0, maxZeroRun = 0;
+        for (int off = 0; off < n; off += 4800) {
+            int m = std::min(4800, n - off);
+            rig.engine.process(in.data() + off, out.data() + off, m);
+            if (rig.engine.limiterHit()) sawLimiter = true;
+        }
+        for (float v : out) {
+            peak = std::max(peak, std::fabs(v));
+            if (v == 0.0f) { if (++zeroRun > maxZeroRun) maxZeroRun = zeroRun; }
+            else zeroRun = 0;
+        }
+        std::printf("loudstack peak %.3f limiter %d maxZeroRun %d\n",
+                    peak, sawLimiter ? 1 : 0, maxZeroRun);
+        CHECK(peak <= 0.951f && peak > 0.9f, "loud stack bounded by limiter");
+        CHECK(maxZeroRun < 480, "loud stack never zeroed by guard");
+        CHECK(sawLimiter, "limiter hit flag sets");
+    }
+
+    // Shimmer switch during sound: bounded, audible, dry survives.
+    {
+        Rig rig;
+        Params p; p.reverbType = ReverbType::Hall; p.reverbTailMs = 4000.0f;
+        rig.engine.setParams(p);
+        rig.run(1.0f, true, 0.5f);
+        p.reverbType = ReverbType::Shimmer; p.reverbTailMs = 10000.0f;
+        rig.engine.setParams(p);
+        auto out = rig.run(2.0f, true, 0.5f);
+        bool ok = true; float peak = 0.0f;
+        for (float v : out) {
+            if (!std::isfinite(v)) ok = false;
+            peak = std::max(peak, std::fabs(v));
+        }
+        std::printf("shimmer peak %.3f\n", peak);
+        CHECK(ok && peak > 0.05f && peak <= 0.951f,
+              "shimmer switch bounded and audible");
+    }
+
+    // Loop count zero: record, no repeat playback, tail still plays.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 0;
+        p.delayOn = false; p.reverbOn = true; p.reverbTailMs = 1000.0f;
+        rig.engine.setParams(p);
+        auto out = rig.run(3.0f, true, 0.3f);
+        float repeatEnergy = energy(out, 0.55f, 0.95f);
+        float tailEnergy = energy(out, 0.55f, 1.4f);
+        std::printf("loop0 repeat %.4f tail %.4f\n", repeatEnergy, tailEnergy);
+        CHECK(tailEnergy > 0.001f, "loop zero tail still plays");
+        // No full-level repeat: energy well below a loop-1 playback.
+        Rig rig1;
+        p.loopCount = 1; p.reverbOn = false;
+        rig1.engine.setParams(p);
+        auto out1 = rig1.run(2.0f, true, 0.3f);
+        Rig rig0;
+        p.loopCount = 0;
+        rig0.engine.setParams(p);
+        auto out0 = rig0.run(2.0f, true, 0.3f);
+        CHECK(energy(out1, 0.55f, 0.95f) >
+              energy(out0, 0.55f, 0.95f) * 4.0f + 0.01f,
+              "loop zero has no repeat playback");
+    }
+
+    // Pool full records the new note instead of refusing it.
+    {
+        Rig rig(2.0f);  // 2 second pool, 1 second recordings
+        Params p; p.recordTimeSeconds = 1.0f; p.loopCount = 16;
+        p.delayOn = false; p.reverbOn = false;
+        rig.engine.setParams(p);
+        // Two notes fill the pool, third arrives while both loop.
+        int n = (int)(6.0f * kRate);
+        std::vector<float> in(n, 0.0f), out(n, 0.0f);
+        for (int k = 0; k < 3; ++k) {
+            int start = (int)((0.1f + k * 1.2f) * kRate);
+            for (int i = 0; i < (int)(0.4f * kRate) && start + i < n; ++i)
+                in[start + i] = 0.8f * std::sin(2.0f * 3.14159265f *
+                    (220.0f + 110.0f * k) * i / kRate);
+        }
+        rig.engine.process(in.data(), out.data(), n);
+        CHECK(rig.engine.activeLayers() >= 2,
+              "pool full records new note");
+        CHECK(energy(out, 4.0f, 5.5f) > 0.01f,
+              "pool full layers keep sounding");
+    }
+
+    // Gentle automatic layer level values.
+    {
+        // Two sounding layers sit near 85 percent, not 70 percent:
+        // compare stacked peak against the harsh curve bound.
+        Rig rig;
+        Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 8;
+        p.delayOn = false; p.reverbOn = false;
+        rig.engine.setParams(p);
+        auto out = rig.run(3.0f, true, 0.3f);
+        float peak = 0.0f;
+        for (float v : out) peak = std::max(peak, std::fabs(v));
+        std::printf("gentle single peak %.3f\n", peak);
+        CHECK(peak > 0.7f && peak <= 0.951f, "gentle layer level bounded");
     }
 
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",

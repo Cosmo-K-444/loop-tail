@@ -4,6 +4,7 @@
 // The Form owns selection and encoder routing; widgets are never drawn
 // by it. Widgets are added in parameter order, so the Form widget id
 // is the parameter index.
+#include "fold.h"
 #include "ui.h"
 
 
@@ -210,7 +211,10 @@ void screen_init(Screen &s, const char *title)
             s.toggle[ts].init(x - 6, y, kParams[i].name, kParams[i].def >= 0.5f);
             s.form.add(&s.toggle[ts], c->page);
         } else if (cs >= 0) {
-            s.choice[cs].init(x, y, kParams[i].name, kParams[i].min, kParams[i].max,
+            int32_t choiceCount = 0;
+            choices_for(i, choiceCount);
+            s.choice[cs].init(x, y, kParams[i].name, 0.0f,
+                              (float)(choiceCount - 1),
                               kParams[i].def, kParams[i].unit);
             s.choice[cs].step(1.0f);
             s.form.add(&s.choice[cs], c->page);
@@ -222,6 +226,28 @@ void screen_init(Screen &s, const char *title)
 void screen_set(Screen &s, uint32_t index, float value)
 {
     if (index >= P_COUNT) return;
+    // Folded codes display as their base choice or toggle.
+    if (index == P_RECORD_MODE) {
+        int mode = 0, fadeSel = 0;
+        float strengths[4];
+        fold::decode_rec_mode(value, mode, fadeSel, strengths);
+        value = (float)mode;
+    } else if (index == P_DELAY_CHAR || index == P_REVERB_TYPE) {
+        int choice = 0;
+        float a = 0.0f, b = 0.0f;
+        fold::decode_choice_tune(value, index == P_DELAY_CHAR ? 5 : 6,
+                                 choice, a, b, 100.0f, 100.0f);
+        value = (float)choice;
+    } else if (index == P_DELAY_ON) {
+        bool on = true;
+        float a = 0.0f, b = 0.0f;
+        fold::decode_delay_on(value, on, a, b);
+        value = on ? 1.0f : 0.0f;
+    } else if (index == P_OCTAVE) {
+        float oct = 0.0f, a = 0.0f, b = 0.0f;
+        fold::decode_octave(value, oct, a, b);
+        value = oct;
+    }
     const int ks = knob_slot(index);
     const int ts = toggle_slot(index);
     const int cs = choice_slot(index);

@@ -14,7 +14,7 @@ enum class LoopFade { Off, Decay, Build, EdgeUp, EdgeDown };
 struct Params {
     float recordTimeSeconds = 2.0f;   // 0.5 .. 8.0
     RecordMode recordMode = RecordMode::Fixed;
-    int loopCount = 4;                // 1 .. 16
+    int loopCount = 4;                // 0 .. 16, zero: no repeat, tail plays
     float thresholdDb = -36.0f;       // -60 .. -6
     float loopLevelPercent = 100.0f;   // 0 .. 100
     LoopFade loopFade = LoopFade::Off;
@@ -29,6 +29,15 @@ struct Params {
     ReverbType reverbType = ReverbType::Hall;
     float reverbTailMs = 1000.0f;     // range follows type, zero is off
     bool reverbOn = true;
+
+    // Tuning, percent. 100 is the current voicing for each reverb
+    // type level; spring and analog boosts default to their current
+    // boost values. Order: room, hall, plate, spring, cloud,
+    // shimmer, spring boost, analog boost.
+    float tunePercent[8] = {100.0f, 100.0f, 100.0f, 100.0f,
+                            100.0f, 100.0f, 115.0f, 105.0f};
+    // Fade strength per type, 0..1: decay, build, edge up, edge down.
+    float fadeStrength[4] = {0.55f, 0.50f, 0.50f, 0.55f};
 };
 
 // Reverb tail range per type, milliseconds. Returns {min, max, default}.
@@ -67,6 +76,8 @@ public:
     void process(const float* in, float* out, int n);
 
     int activeLayers() const;
+    // True while the limiter is rounding, held briefly for display.
+    bool limiterHit() const { return limiterHold_ > 0; }
     int maxLayers() const;  // from pool size and current record time
 
 private:
@@ -136,19 +147,25 @@ private:
     float* shimmerLine_ = nullptr;
     int shimmerCapacity_ = 4096;
     int shimmerWrite_ = 0;
-    float cloudRamp_ = 0.0f;
-    // Reverb type change: fade out, retune, fade in. No whole-memory
-    // clear inside the audio path.
     ReverbType reverbActiveType_ = ReverbType::Hall;
-    ReverbType reverbPendingType_ = ReverbType::Hall;
-    float reverbFade_ = 1.0f;
-    int reverbFadeState_ = 0;  // 0 none, 1 fading out, 2 fading in
     float layerGain_ = 1.0f;   // automatic level by layer count, smoothed
+    // Precomputed on settings change, never per sample.
+    float combGain_[kCombs]{};
+    float reverbDamp_ = 0.5f;
+    float reverbWetGain_ = 0.33f;
+    float delayFeedback_ = 0.0f;
+    // Wet toggle fades, 50 ms.
+    float delayWetGain_ = 1.0f;
+    float reverbWetGainState_ = 1.0f;
+    int limiterHold_ = 0;
+    bool pendingStart_ = false;  // pool full: record once space frees
 
     bool allocRegion(size_t samples, size_t& offset, size_t& capacity);
     void freeRegion(size_t offset);
     void startLayer();
     void finishRecording(Layer& layer);
+    void enterTail(Layer& layer);
+    void precomputeGains();
     float processDelay(float input);
     float processReverb(float input);
     void retuneReverb();

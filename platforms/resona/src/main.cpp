@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "../../../core/include/loop_tail/engine.h"
+#include "fold.h"
 #include "params.h"
 #include "ui.h"
 
@@ -26,6 +27,7 @@ struct State {
     resona_parameter_inbox changes;
     Screen screen;
     bool poolBound;
+    float raw[P_COUNT];  // stored values, folded codes included
 };
 
 // Pool plus delay/reverb/shimmer workspace in PSRAM, so module state
@@ -46,37 +48,30 @@ void apply_param(State *st, uint32_t index, float value)
     switch (index) {
         case P_RECORD_TIME: p.recordTimeSeconds = value; break;
         case P_RECORD_MODE: {
-            const int combined = (int)(value + 0.5f);
-            p.recordMode = (combined & 1) ? RecordMode::Auto : RecordMode::Fixed;
-            const int knob = combined / 2;  // fade knob 0..100
-            // Sweep zones: 0-4 OFF, 5-28 DECAY strong to light,
-            // 29-52 BUILD light to strong, 53-76 EDGE UP light to
-            // strong, 77-100 EDGE DOWN strong to light.
-            if (knob <= 4) {
-                p.loopFade = LoopFade::Off;
-                p.loopFadeAmount = 0.0f;
-            } else if (knob <= 28) {
-                p.loopFade = LoopFade::Decay;
-                p.loopFadeAmount = 1.0f - (float)(knob - 5) / 23.0f * 0.95f;
-            } else if (knob <= 52) {
-                p.loopFade = LoopFade::Build;
-                p.loopFadeAmount = 0.05f + (float)(knob - 29) / 23.0f * 0.95f;
-            } else if (knob <= 76) {
-                p.loopFade = LoopFade::EdgeUp;
-                p.loopFadeAmount = 0.05f + (float)(knob - 53) / 23.0f * 0.95f;
-            } else {
-                p.loopFade = LoopFade::EdgeDown;
-                p.loopFadeAmount = 1.0f - (float)(knob - 77) / 23.0f * 0.95f;
-            }
+            int mode = 0, fadeSel = 0;
+            fold::decode_rec_mode(value, mode, fadeSel, p.fadeStrength);
+            p.recordMode = mode ? RecordMode::Auto : RecordMode::Fixed;
+            p.loopFade = (LoopFade)fadeSel;
+            p.loopFadeAmount = fadeSel > 0 ? p.fadeStrength[fadeSel - 1] : 0.0f;
             break;
         }
         case P_LOOP_COUNT: p.loopCount = (int)(value + 0.5f); break;
         case P_THRESHOLD: p.thresholdDb = value; break;
         case P_DELAY_TIME: p.delayTimeMs = value; break;
         case P_DELAY_TAIL: p.delayTailMs = value; break;
-        case P_DELAY_ON: p.delayOn = value >= 0.5f; break;
+        case P_DELAY_ON: {
+            bool on = true;
+            fold::decode_delay_on(value, on, p.tunePercent[6],
+                                  p.tunePercent[7]);
+            p.delayOn = on;
+            break;
+        }
         case P_DELAY_CHAR: {
-            int c = (int)(value + 0.5f);
+            int c = 0;
+            fold::decode_choice_tune(value, 5, c, p.tunePercent[4],
+                                     p.tunePercent[5],
+                                     fold::kTuneDefault[4],
+                                     fold::kTuneDefault[5]);
             if (c < 0) c = 0;
             if (c > 4) c = 4;
             p.delayCharacter = c == 0 ? DelayCharacter::Tape
@@ -86,9 +81,19 @@ void apply_param(State *st, uint32_t index, float value)
                                         : DelayCharacter::Pitch;
             break;
         }
-        case P_OCTAVE: p.octaveSemitones = value; break;
+        case P_OCTAVE: {
+            float oct = 0.0f;
+            fold::decode_octave(value, oct, p.tunePercent[2],
+                                p.tunePercent[3]);
+            p.octaveSemitones = oct;
+            break;
+        }
         case P_REVERB_TYPE: {
-            int t = (int)(value + 0.5f);
+            int t = 0;
+            fold::decode_choice_tune(value, 6, t, p.tunePercent[0],
+                                     p.tunePercent[1],
+                                     fold::kTuneDefault[0],
+                                     fold::kTuneDefault[1]);
             if (t < 0) t = 0;
             if (t > 5) t = 5;
             p.reverbType = (ReverbType)t;
@@ -133,7 +138,10 @@ void init(void *s, const resona_host *host)
         }
     }
     screen_init(st->screen, "LOOP+TAIL");
-    for (uint32_t i = 0; i < P_COUNT; ++i) apply_param(st, i, kParams[i].def);
+    for (uint32_t i = 0; i < P_COUNT; ++i) {
+        st->raw[i] = kParams[i].def;
+        apply_param(st, i, kParams[i].def);
+    }
     screen_set_status(st->screen, 0, st->engine.maxLayers());
 }
 
@@ -147,6 +155,7 @@ void set_param(void *s, uint32_t index, float value)
 {
     State *st = static_cast<State *>(s);
     if (index < P_COUNT) {
+        st->raw[index] = value;
         resona_parameter_publish(&st->changes, index, value);
         screen_set(st->screen, index, value);
     }
@@ -181,20 +190,30 @@ void on_event(void *s, const resona_event *e)
     State *st = static_cast<State *>(s);
     const int changed = screen_event(st->screen, *e);
     if (changed >= 0 && changed < (int)P_COUNT) {
+        // Standalone screen edits write the base value; folded
+        // tuning for that group returns to defaults (see fold.h).
+        st->raw[changed] = screen_value(st->screen, (uint32_t)changed);
         resona_parameter_publish(&st->changes, (uint32_t)changed,
-                                 screen_value(st->screen, (uint32_t)changed));
+                                 st->raw[changed]);
     }
 }
 
 float get_param(const void *s, uint32_t index)
 {
     const State *st = static_cast<const State *>(s);
-    return index < (uint32_t)P_COUNT ? screen_value(st->screen, index) : 0.0f;
+    if (index >= (uint32_t)P_COUNT) return 0.0f;
+    float v = st->raw[index];
+    // Exact limiter-hit flag for the Box App meter: a quarter unit
+    // added to the REVERB toggle readback while the limiter is
+    // rounding. The App strips it before decoding the toggle, and
+    // preset values decode the same way if it is ever captured.
+    if (index == P_REVERB_ON && st->engine.limiterHit()) v += 0.25f;
+    return v;
 }
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.2.6",
+    "org.looptail.resona", "Loop+Tail", "0.3.0",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,
