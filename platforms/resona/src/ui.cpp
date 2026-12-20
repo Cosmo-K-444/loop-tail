@@ -6,7 +6,6 @@
 // is the parameter index.
 #include "ui.h"
 
-#include <stdio.h>
 
 namespace {
 
@@ -175,6 +174,16 @@ void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy, int32_t choice,
     detail::text_c(ui, cx, cy + 30, sc, m == Rest ? col::INK : line, txt);
 }
 
+int write_int(char *dst, int v)
+{
+    char tmp[12];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    while (v > 0) { tmp[n++] = (char)('0' + v % 10); v /= 10; }
+    for (int i = 0; i < n; ++i) dst[i] = tmp[n - 1 - i];
+    return n;
+}
+
 }  // namespace
 
 void screen_init(Screen &s, const char *title)
@@ -265,9 +274,18 @@ void screen_draw(const Screen &s, const resona_ui *ui)
                         kParams[i].name, choices, count, m);
         }
     }
-    char status[40];
-    snprintf(status, sizeof(status), "LAYERS %d/%d - SEL select - CUST change",
-             s.activeLayers, s.maxLayers);
+    char status[48];
+    {
+        const char *head = "LAYERS ";
+        const char *tail = " - SEL select - CUST change";
+        int at = 0;
+        for (const char *c = head; *c; ++c) status[at++] = *c;
+        at += write_int(status + at, s.activeLayers);
+        status[at++] = '/';
+        at += write_int(status + at, s.maxLayers);
+        for (const char *c = tail; *c; ++c) status[at++] = *c;
+        status[at] = 0;
+    }
     detail::text_c(ui, 160, 162, 1, col::MUTED, status);
 }
 
