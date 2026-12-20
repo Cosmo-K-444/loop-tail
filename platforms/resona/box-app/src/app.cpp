@@ -25,13 +25,13 @@
 namespace {
 
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
-static constexpr uint16_t kStoreVersion = 3u;
+static constexpr uint16_t kStoreVersion = 4u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.4";
+static constexpr const char *kPackVersion = "0.2.5";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 3880195873u;
+static constexpr uint32_t kPackCrc = 2136380891u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -44,6 +44,7 @@ enum Param : uint32_t {
     P_DELAY_TAIL,
     P_DELAY_ON,
     P_DELAY_CHAR,
+    P_OCTAVE,
     P_REVERB_TYPE,
     P_REVERB_TAIL,
     P_REVERB_ON,
@@ -51,22 +52,22 @@ enum Param : uint32_t {
 };
 
 static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 50.0f,
-                                        200.0f, 1.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
+                                        200.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
 static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 1.0f,
-                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                                        0.0f, 0.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0.0f};
 static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 200.0f,
-                                        10000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
+                                        10000.0f, 1.0f, 4.0f, 12.0f, 5.0f, 10000.0f, 1.0f};
 static const char *const kNames[P_COUNT] = {
     "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "FADE",
-    "DELAY TIME", "TAIL", "DELAY", "DELAY CHAR",
+    "DELAY TIME", "TAIL", "DELAY", "DELAY CHAR", "OCTAVE",
     "REVERB TYPE", "REVERB TAIL", "REVERB",
 };
 static const char *const kUnits[P_COUNT] = {
-    "s", "", "", "dB", "", "ms", "ms", "", "", "", "ms", "",
+    "s", "", "", "dB", "", "ms", "ms", "", "", "", "", "ms", "",
 };
 static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
 static const char *const kFadeChoices[5] = {"OFF", "DECAY", "BUILD", "EDGE UP", "EDGE DN"};
-static const char *const kCharChoices[5] = {"TAPE", "CLEAN", "ANALOG", "PITCH+", "PITCH-"};
+static const char *const kCharChoices[5] = {"TAPE", "CLEAN", "ANALOG", "CLIMB/DROP", "PITCH"};
 static const char *const kTypeChoices[6] = {"ROOM", "HALL", "PLATE", "SPRING", "CLOUD", "SHIMMER"};
 
 struct Cell {
@@ -79,7 +80,7 @@ static constexpr Cell kCells[P_COUNT] = {
     {P_RECORD_TIME, 0, 0, 0}, {P_RECORD_MODE, 0, 0, 1}, {P_LOOP_COUNT, 0, 0, 2},
     {P_THRESHOLD, 0, 1, 0},   {P_FADE, 0, 1, 1},
     {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
-    {P_DELAY_CHAR, 1, 1, 0},
+    {P_DELAY_CHAR, 1, 1, 0},  {P_OCTAVE, 1, 1, 1},
     {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
 };
 static constexpr int32_t kRowY[2] = {52, 114};
@@ -88,7 +89,7 @@ static constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB
 static uint8_t row_count(uint8_t page, uint8_t row)
 {
     if (page == 0) return row == 0 ? 3 : 2;
-    if (page == 1) return row == 0 ? 3 : 1;
+    if (page == 1) return row == 0 ? 3 : 2;
     return row == 0 ? 3 : 0;
 }
 
@@ -100,7 +101,7 @@ static int32_t cell_x(uint8_t page, uint8_t row, uint8_t col)
 
 static uint8_t page_of(uint32_t param)
 {
-    return param <= P_FADE ? 0u : param <= P_DELAY_CHAR ? 1u : 2u;
+    return param <= P_FADE ? 0u : param <= P_OCTAVE ? 1u : 2u;
 }
 
 static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
@@ -340,6 +341,7 @@ static bool is_choice(uint32_t param)
 
 static void apply_turn(AppState &s, uint32_t param, int32_t detents)
 {
+    if (param == P_OCTAVE && s.store.values[P_DELAY_CHAR] < 3.0f) return;
     if (is_toggle(param)) {
         if (detents != 0) set_param(s, param, detents > 0 ? 1.0f : 0.0f);
         return;
@@ -347,7 +349,7 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
     // One click, one step: ignore the raw detent count.
     static constexpr float kStep[P_COUNT] = {
         0.1f, 1.0f, 1.0f, 1.0f, 1.0f, 5.0f,
-        100.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f};
+        100.0f, 1.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f};
     const float dir = detents > 0 ? 1.0f : -1.0f;
     set_param(s, param, s.store.values[param] + kStep[param] * dir);
 }
@@ -425,21 +427,27 @@ static Mode cell_mode(const AppState &s, uint32_t param)
 static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t cy,
                           uint32_t param, Mode m)
 {
-    const uint16_t line = ink(m, COL_INK);
+    const bool dimmed = param == P_OCTAVE && s.store.values[P_DELAY_CHAR] < 3.0f;
+    const uint16_t line = dimmed ? COL_GRID : ink(m, COL_INK);
     const int32_t shown = permille(param, s.store.values[param]);
     const int32_t lit = shown > 0 ? (shown * 10 + 500) / 1000 + 1 : 0;
     resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, 11, 2, COL_GRID);
-    resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, (uint32_t)lit, 2, ink(m, COL_CYAN));
+    resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, (uint32_t)lit, 2, dimmed ? COL_GRID : ink(m, COL_CYAN));
     resona_ui_ellipse(ui, cx, cy, 11, 11, line);
     const int32_t a = 225 + 270 * shown / 1000;
     resona_ui_line(ui, cx, cy, cx + scale_q14(9, sin_deg(a)),
-                   cy - scale_q14(9, cos_deg(a)), ink(m, COL_CYAN));
+                   cy - scale_q14(9, cos_deg(a)), dimmed ? COL_GRID : ink(m, COL_CYAN));
     char num[16];
     const float v = s.store.values[param];
     if (param == P_RECORD_TIME) {
         const int32_t whole = (int32_t)v;
         const int32_t tenth = (int32_t)((v - (float)whole) * 10.0f + 0.5f);
         s.p->format(num, sizeof(num), "%u.%u", (unsigned)whole, (unsigned)tenth);
+    } else if (param == P_OCTAVE) {
+        const int32_t iv = (int32_t)(v + (v >= 0.0f ? 0.5f : -0.5f));
+        if (iv > 0) s.p->format(num, sizeof(num), "+%u", (unsigned)iv);
+        else if (iv < 0) s.p->format(num, sizeof(num), "-%u", (unsigned)(-iv));
+        else s.p->format(num, sizeof(num), "0");
     } else if (param == P_THRESHOLD) {
         s.p->format(num, sizeof(num), "-%u", (unsigned)(-v + 0.5f));
     } else {
@@ -451,8 +459,8 @@ static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t 
     const uint32_t sc = fits ? 2 : 1;
     const int32_t nw = text_w(sc, num);
     const int32_t left = cx - (nw + uw) / 2;
-    const uint16_t c = m == Rest ? COL_INK : line;
-    text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+    const uint16_t c = dimmed ? COL_GRID : (m == Rest ? COL_INK : line);
+    text_c(ui, cx, cy - 22, 1, dimmed ? COL_GRID : (m == Rest ? COL_MUTED : line), kNames[param]);
     ui->text(ui->ctx, left, cy + 18, sc, c, num);
     if (uw) {
         ui->text(ui->ctx, left + nw + 3, cy + 18 + (sc == 2 ? 7 : 0), 1, COL_MUTED, unit);

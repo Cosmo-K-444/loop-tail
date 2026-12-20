@@ -238,13 +238,6 @@ void Engine::finishRecording(Layer& layer) {
     layer.pos = 0;
     layer.loopsDone = 0;
     layer.state = 1;
-    if (params_.delayCharacter == DelayCharacter::Pitch) {
-        pitchRatio_ = params_.pitchUp ? 1.0594631f : 0.9438743f;
-        float ds = params_.delayTimeMs * 0.001f * sampleRate_;
-        delayReadPos_ = static_cast<float>(delayWrite_) - ds;
-        while (delayReadPos_ < 0.0f)
-            delayReadPos_ += static_cast<float>(delayCapacity_);
-    }
 }
 
 void Engine::retuneReverb() {
@@ -309,13 +302,32 @@ float Engine::processDelay(float input) {
             delayFilterState_ += 0.18f * (recirc - delayFilterState_);
             recirc = delayFilterState_ * 1.05f;
             break;
+        case DelayCharacter::PitchClimb:
         case DelayCharacter::Pitch: {
-            // Read the recirculating signal at a stepped rate: pitch and
-            // speed move together, one step further each repeat.
-            float step = params_.pitchUp ? 1.0594631f : 0.9438743f;
-            float period = delaySamples;
-            float phase = ltFmod(static_cast<float>(sampleClock_), period);
-            if (phase < 1.0f) pitchRatio_ = clampf(pitchRatio_ * step, 0.25f, 4.0f);
+            // Glide is always on: pitch moves smoothly toward its
+            // target. Climb/Drop target is the octave setting; Pitch
+            // adds the octave setting once per repeat.
+            const float octave = clampf(params_.octaveSemitones, -12.0f, 12.0f);
+            if (!pitchActive_) {
+                pitchActive_ = true;
+                pitchSemis_ = 0.0f;
+                pitchTarget_ = octave;
+                pitchPrevPhase_ = 0.0f;
+                delayReadPos_ = static_cast<float>(delayWrite_) - delaySamples;
+                while (delayReadPos_ < 0.0f)
+                    delayReadPos_ += static_cast<float>(delayCapacity_);
+            }
+            if (params_.delayCharacter == DelayCharacter::PitchClimb) {
+                pitchTarget_ = octave;
+            } else {
+                float phase = ltFmod(static_cast<float>(sampleClock_), delaySamples);
+                if (phase < pitchPrevPhase_)
+                    pitchTarget_ = clampf(pitchTarget_ + octave, -24.0f, 24.0f);
+                pitchPrevPhase_ = phase;
+            }
+            float coeff = clampf(2.0f / delaySamples, 0.0001f, 0.05f);
+            pitchSemis_ += (pitchTarget_ - pitchSemis_) * coeff;
+            pitchRatio_ = ltExp(pitchSemis_ * 0.057762265f);
             delayReadPos_ += pitchRatio_;
             while (delayReadPos_ >= static_cast<float>(delayCapacity_))
                 delayReadPos_ -= static_cast<float>(delayCapacity_);
@@ -329,7 +341,13 @@ float Engine::processDelay(float input) {
         case DelayCharacter::Clean:
             break;
     }
-    if (params_.delayCharacter != DelayCharacter::Pitch) pitchRatio_ = 1.0f;
+    if (params_.delayCharacter != DelayCharacter::Pitch &&
+        params_.delayCharacter != DelayCharacter::PitchClimb) {
+        pitchRatio_ = 1.0f;
+        pitchActive_ = false;
+        pitchSemis_ = 0.0f;
+        pitchTarget_ = 0.0f;
+    }
 
     float write = input + feedback * recirc;
     write = clampf(write, -2.0f, 2.0f);

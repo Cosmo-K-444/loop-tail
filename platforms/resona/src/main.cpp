@@ -82,10 +82,11 @@ void apply_param(State *st, uint32_t index, float value)
             p.delayCharacter = c == 0 ? DelayCharacter::Tape
                                : c == 1 ? DelayCharacter::Clean
                                : c == 2 ? DelayCharacter::Analog
+                               : c == 3 ? DelayCharacter::PitchClimb
                                         : DelayCharacter::Pitch;
-            p.pitchUp = c != 4;
             break;
         }
+        case P_OCTAVE: p.octaveSemitones = value; break;
         case P_REVERB_TYPE: {
             int t = (int)(value + 0.5f);
             if (t < 0) t = 0;
@@ -193,7 +194,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.2.4",
+    "org.looptail.resona", "Loop+Tail", "0.2.5",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

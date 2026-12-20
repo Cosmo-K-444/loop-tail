@@ -6,7 +6,7 @@
 namespace loop_tail {
 
 enum class RecordMode { Fixed, Auto };
-enum class DelayCharacter { Tape, Clean, Analog, Pitch };
+enum class DelayCharacter { Tape, Clean, Analog, PitchClimb, Pitch };
 enum class ReverbType { Room, Hall, Plate, Spring, Cloud, Shimmer };
 enum class LoopFade { Off, Decay, Build, EdgeUp, EdgeDown };
 
@@ -24,7 +24,7 @@ struct Params {
     float delayTailMs = 200.0f;       // 0 .. 10000, zero is off
     bool delayOn = true;
     DelayCharacter delayCharacter = DelayCharacter::Tape;
-    bool pitchUp = true;              // active only in Pitch character
+    float octaveSemitones = 0.0f;     // -12 .. 12, pitch characters only
 
     ReverbType reverbType = ReverbType::Hall;
     float reverbTailMs = 1000.0f;     // range follows type, zero is off
@@ -113,6 +113,10 @@ private:
     float delayTailRemaining_ = 0.0f;  // samples
     float delayTailTotal_ = 1.0f;
     float pitchRatio_ = 1.0f;
+    float pitchSemis_ = 0.0f;
+    float pitchTarget_ = 0.0f;
+    float pitchPrevPhase_ = 0.0f;
+    bool pitchActive_ = false;
     float wobblePhase_ = 0.0f;
 
     // Shared reverb: Freeverb-style comb/allpass network, retuned per type.
