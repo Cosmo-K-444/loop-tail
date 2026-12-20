@@ -2,19 +2,19 @@
 
 Status:
 
-- Design complete. All 14 walkthrough decisions locked by Kramer, 20 Dec 2026.
-- Design only. Nothing is built. Building needs Kramer's literal "go ahead".
+- Design complete. All 14 walkthrough decisions locked, 20 Dec 2026.
+- Design only. Nothing is built. Building starts only on an explicit go-ahead for that exact build.
 - A simpler looper plus delay plus reverb pedal on the LIVTRA Resona Box.
 - Separate from GoodMood. GoodMood stays paused and untouched.
-- Name: **Loop+Tail**, Kramer's choice.
+- Name: **Loop+Tail**.
 
-## The idea, in Kramer's words
+## The idea
 
 - Reference: Lowtide LOOP+TAIL mode.
-- Kramer: "looper records for x seconds (set via knob), and loops x times (set via knob), once loop finishes, delay for x (knob) ms and/or reverb for x (knob) ms and fades to silence".
+- Core behaviour: records for x seconds (set via knob), and loops x times (set via knob), once loop finishes, delay for x (knob) ms and/or reverb for x (knob) ms and fades to silence.
 - One finite gesture per layer: record, loop a set number of times, delay and/or reverb tail, fade to silence.
 - Not an infinite looper. Every gesture ends by itself.
-- Defaults guidance, Kramer: defaults mimic guitar pedals, not too ambient-like.
+- Defaults mimic guitar pedals, not too ambient-like.
 
 ## How one layer plays out
 
@@ -111,7 +111,7 @@ Engine (sound module):
 - No MIDI learn in the first version.
 - Program change loads presets.
 
-## Memory, measured on Kramer's Box
+## Memory, measured on the Box
 
 Reported by the Box during the GoodMood install, 14 Dec 2026:
 
@@ -121,7 +121,7 @@ Reported by the Box during the GoodMood install, 14 Dec 2026:
 - Audio load with GoodMood: 22.4 percent of the 80 percent budget.
 - Platform audio: 48 kHz mono in and out. The whole design is mono.
 - 16 second mono pool at 16-bit compact storage: about 1.5 MB. Fits PSRAM with room for delay and reverb lines.
-- Final pool size verified on the real Box at build time. If the Box refuses the target, Muse reports plainly and brings the largest fitting size back to Kramer. Nothing silently shrunk.
+- Final pool size verified on the real Box at build time. If the Box refuses the target, the largest fitting size is reported plainly for a decision. Nothing silently shrunk.
 
 ## Exclusions, first version
 
@@ -170,6 +170,6 @@ Typical reverb decay, checked 20 Dec 2026:
 
 ## Next step
 
-- Kramer marks up this document, or says the design is accepted.
-- Building needs Kramer's literal "go ahead" for that exact build.
-- Where the project lives (repository, folder) is Kramer's decision before any build.
+- This document is marked up, or the design is accepted as written.
+- Building starts only on an explicit go-ahead for that exact build.
+- Repository and folder locations are settled before any build.

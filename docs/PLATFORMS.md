@@ -23,9 +23,9 @@ One preset format lives in the core, so a preset made on one platform means the 
 
 ## Workflow
 
-1. **Core first, one platform at a time.** Build and prove the core with computer tests, then Resona. MPC and VST3 follow in the order decided by the project owner.
+1. **Core first, one platform at a time.** Build and prove the core with computer tests, then Resona. MPC and VST3 follow in the order decided for the project.
 2. **One version number for the whole project.** A release tags the repository once, for example v0.1.0, and every platform build from that tag carries the same number. No platform drifts ahead silently.
 3. **GitHub Releases hold the downloads.** Each release attaches one clearly named file per platform: Resona pack, MPC plugin zip, VST3 Windows, VST3 Mac. Users pick their platform; nobody builds from source unless they want to.
-4. **Review branch, then main.** Work happens on a review branch, is built and tested there, and merges into main only on the owner's word.
+4. **Review branch, then main.** Work happens on a review branch, is built and tested there, and merges into main only on explicit instruction.
 5. **Platform differences stay in the wrappers.** Knob counts, screens, stereo handling and MIDI details differ per platform and live under `platforms/`. The sound itself never forks. If a platform cannot do something, that limit is written in its docs page, plainly.
 6. **GP-50 stays a named research item** until a route is proven.
