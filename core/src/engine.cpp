@@ -1,4 +1,4 @@
-#include "loop_tail/engine.h"
+#include "../include/loop_tail/engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +10,11 @@ namespace {
 float clampf(float v, float lo, float hi) { return std::min(hi, std::max(lo, v)); }
 
 float dbToGain(float db) { return std::pow(10.0f, db / 20.0f); }
+
+std::int16_t toPool(float v) {
+    return static_cast<std::int16_t>(clampf(v, -1.0f, 1.0f) * 32767.0f);
+}
+float fromPool(std::int16_t v) { return static_cast<float>(v) / 32767.0f; }
 
 // Feedback gain so a recirculating line decays about 60 dB in tailSeconds,
 // given one recirculation every periodSeconds.
@@ -33,12 +38,12 @@ TailRange reverbTailRange(ReverbType type) {
     return {0.0f, 4000.0f, 1000.0f};
 }
 
-bool Engine::init(float sampleRate, float* pool, float poolSeconds) {
+bool Engine::init(float sampleRate, std::int16_t* pool, float poolSeconds) {
     if (sampleRate < 8000.0f || pool == nullptr || poolSeconds < 0.5f) return false;
     sampleRate_ = sampleRate;
     pool_ = pool;
     poolSamples_ = static_cast<std::size_t>(poolSeconds * sampleRate);
-    std::memset(pool_, 0, poolSamples_ * sizeof(float));
+    std::memset(pool_, 0, poolSamples_ * sizeof(std::int16_t));
     regionCount_ = 1;
     regions_[0] = {0, poolSamples_, false};
     for (auto& layer : layers_) layer = Layer{};
@@ -173,7 +178,7 @@ void Engine::startLayer() {
             pre = std::min(pre, static_cast<int>(capacity));
             for (int i = 0; i < pre; ++i) {
                 int idx = (preWrite_ - pre + i) & (kPreBufferSamples - 1);
-                pool_[offset + i] = preBuffer_[idx];
+                pool_[offset + i] = toPool(preBuffer_[idx]);
             }
             layer.length = static_cast<std::size_t>(pre);
             layer.pos = layer.length;
@@ -311,11 +316,11 @@ float Engine::processReverb(float input) {
     if (params_.reverbType == ReverbType::Shimmer) {
         // Octave-up glow: recirculate a pitch-doubled copy of the wash.
         shimmerBuf_[shimmerWrite_] = shimmerState_;
-        shimmerWrite_ = (shimmerWrite_ + 1) & 8191;
+        shimmerWrite_ = (shimmerWrite_ + 1) & 4095;
         shimmerRead_ += 2.0f;
-        while (shimmerRead_ >= 8192.0f) shimmerRead_ -= 8192.0f;
-        int p0 = static_cast<int>(shimmerRead_) & 8191;
-        int p1 = (p0 + 1) & 8191;
+        while (shimmerRead_ >= 4096.0f) shimmerRead_ -= 4096.0f;
+        int p0 = static_cast<int>(shimmerRead_) & 4095;
+        int p1 = (p0 + 1) & 4095;
         float pf = shimmerRead_ - std::floor(shimmerRead_);
         float up = shimmerBuf_[p0] * (1.0f - pf) + shimmerBuf_[p1] * pf;
         feed = clampf(feed + up * 0.15f, -1.5f, 1.5f);
@@ -386,7 +391,7 @@ void Engine::process(const float* in, float* out, int n) {
             if (!layer.active) continue;
             if (layer.state == 0) {
                 if (layer.pos < layer.capacity)
-                    pool_[layer.poolOffset + layer.pos++] = dry;
+                    pool_[layer.poolOffset + layer.pos++] = toPool(dry);
                 bool done = layer.pos >= layer.capacity;
                 if (!done && params_.recordMode == RecordMode::Auto &&
                     layer.pos > autoMinSamples) {
@@ -405,7 +410,7 @@ void Engine::process(const float* in, float* out, int n) {
                     layer.active = false;
                     continue;
                 }
-                tailFeed += pool_[layer.poolOffset + layer.pos] * loopGain;
+                tailFeed += fromPool(pool_[layer.poolOffset + layer.pos]) * loopGain;
                 ++layer.pos;
                 --layer.feedRemaining;
             } else {
@@ -414,7 +419,7 @@ void Engine::process(const float* in, float* out, int n) {
                     layer.active = false;
                     continue;
                 }
-                float sample = pool_[layer.poolOffset + layer.pos];
+                float sample = fromPool(pool_[layer.poolOffset + layer.pos]);
                 float edge = 1.0f;
                 if (layer.pos < edgeFade)
                     edge = static_cast<float>(layer.pos) / edgeFade;

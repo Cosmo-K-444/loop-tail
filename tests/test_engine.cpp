@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <vector>
 
 using namespace loop_tail;
@@ -16,7 +17,7 @@ static int failures = 0;
 static const float kRate = 48000.0f;
 
 struct Rig {
-    std::vector<float> pool;
+    std::vector<int16_t> pool;
     Engine engine;
     Rig(float poolSeconds = 16.0f) : pool((size_t)(poolSeconds * kRate)) {
         engine.init(kRate, pool.data(), poolSeconds);

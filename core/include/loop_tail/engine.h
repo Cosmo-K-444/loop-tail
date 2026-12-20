@@ -39,9 +39,10 @@ class Engine {
 public:
     static constexpr int kMaxLayers = 32;
 
-    // pool: caller-owned float buffer; poolSeconds: its length in seconds
-    // at sampleRate. Returns false if arguments are unusable.
-    bool init(float sampleRate, float* pool, float poolSeconds);
+    // pool: caller-owned 16-bit buffer (compact storage: 16 seconds mono
+    // is about 1.5 MB at 48 kHz); poolSeconds: its length in seconds at
+    // sampleRate. Returns false if arguments are unusable.
+    bool init(float sampleRate, std::int16_t* pool, float poolSeconds);
 
     void setParams(const Params& params);
     const Params& params() const { return params_; }
@@ -72,7 +73,7 @@ private:
 
     float sampleRate_ = 48000.0f;
     Params params_{};
-    float* pool_ = nullptr;
+    std::int16_t* pool_ = nullptr;
     std::size_t poolSamples_ = 0;
     Region regions_[kMaxLayers * 2]{};
     int regionCount_ = 0;
@@ -106,12 +107,12 @@ private:
     struct Allpass { float* buf; int size; int pos; };
     Comb combs_[kCombs]{};
     Allpass allpasses_[kAllpasses]{};
-    float reverbStorage_[65536]{};
+    float reverbStorage_[24576]{};
     float reverbTailRemaining_ = 0.0f;
     float reverbTailTotal_ = 1.0f;
     float shimmerState_ = 0.0f;
     float shimmerRead_ = 0.0f;
-    float shimmerBuf_[8192]{};
+    float shimmerBuf_[4096]{};
     int shimmerWrite_ = 0;
     float cloudRamp_ = 0.0f;
 
