@@ -330,7 +330,11 @@ float Engine::processDelay(float input) {
 
     float envelope = 1.0f;
     if (delayTailRemaining_ > 0.0f) {
-        envelope = clampf(delayTailRemaining_ / delayTailTotal_, 0.0f, 1.0f);
+        {
+            const float t = clampf(delayTailRemaining_ / delayTailTotal_, 0.0f, 1.0f);
+            const float sv = ltSin(1.57079633f * t);
+            envelope = sv * sv;
+        }
         delayTailRemaining_ -= 1.0f;
     } else if (input == 0.0f) {
         envelope = 0.0f;
@@ -399,7 +403,11 @@ float Engine::processReverb(float input) {
 
     float envelope = 1.0f;
     if (reverbTailRemaining_ > 0.0f) {
-        envelope = clampf(reverbTailRemaining_ / reverbTailTotal_, 0.0f, 1.0f);
+        {
+            const float t = clampf(reverbTailRemaining_ / reverbTailTotal_, 0.0f, 1.0f);
+            const float sv = ltSin(1.57079633f * t);
+            envelope = sv * sv;
+        }
         reverbTailRemaining_ -= 1.0f;
     } else if (input == 0.0f) {
         envelope = 0.0f;
@@ -456,7 +464,14 @@ void Engine::process(const float* in, float* out, int n) {
                     layer.active = false;
                     continue;
                 }
-                tailFeed += fromPool(pool_[layer.poolOffset + layer.pos]) * loopGain;
+                {
+                    const float feedFadeSamples = ltMax(1.0f, 0.010f * sampleRate_);
+                    const float feedGain = clampf(
+                        static_cast<float>(layer.feedRemaining) / feedFadeSamples,
+                        0.0f, 1.0f);
+                    tailFeed += fromPool(pool_[layer.poolOffset + layer.pos]) *
+                                loopGain * feedGain;
+                }
                 ++layer.pos;
                 --layer.feedRemaining;
             } else {
@@ -561,7 +576,19 @@ void Engine::process(const float* in, float* out, int n) {
         if (params_.reverbOn && params_.reverbTailMs > 0.0f)
             reverbOut = processReverb(tailFeed);
 
-        out[i] = dry + layerSum + (delayOut + reverbOut) * loopGain;
+        {
+            float mixed = dry + layerSum + (delayOut + reverbOut) * loopGain;
+            // Soft limiter: below 0.8 unchanged, peaks rounded toward
+            // full scale so stacked layers do not clip hard.
+            const float ax = ltFabs(mixed);
+            if (ax > 0.8f) {
+                const float z = (ax - 0.8f) / 0.2f;
+                const float e = ltExp(2.0f * ltMin(z, 4.0f));
+                const float th = (e - 1.0f) / (e + 1.0f);
+                mixed = (mixed < 0.0f ? -1.0f : 1.0f) * (0.8f + 0.2f * th);
+            }
+            out[i] = mixed;
+        }
         ++sampleClock_;
     }
 }

@@ -48,19 +48,26 @@ void apply_param(State *st, uint32_t index, float value)
         case P_RECORD_MODE: {
             const int combined = (int)(value + 0.5f);
             p.recordMode = (combined & 1) ? RecordMode::Auto : RecordMode::Fixed;
-            const int fade = combined / 2;
-            // OFF, DECAY 3..1, BUILD 1..3, EDGE UP 1..3, EDGE DOWN 3..1
-            static const LoopFade kFadeType[13] = {
-                LoopFade::Off, LoopFade::Decay, LoopFade::Decay, LoopFade::Decay,
-                LoopFade::Build, LoopFade::Build, LoopFade::Build,
-                LoopFade::EdgeUp, LoopFade::EdgeUp, LoopFade::EdgeUp,
-                LoopFade::EdgeDown, LoopFade::EdgeDown, LoopFade::EdgeDown};
-            static const float kFadeAmount[13] = {
-                0.0f, 1.0f, 0.66f, 0.33f, 0.33f, 0.66f, 1.0f,
-                0.33f, 0.66f, 1.0f, 1.0f, 0.66f, 0.33f};
-            const int f = fade < 0 ? 0 : fade > 12 ? 12 : fade;
-            p.loopFade = kFadeType[f];
-            p.loopFadeAmount = kFadeAmount[f];
+            const int knob = combined / 2;  // fade knob 0..100
+            // Sweep zones: 0-4 OFF, 5-28 DECAY strong to light,
+            // 29-52 BUILD light to strong, 53-76 EDGE UP light to
+            // strong, 77-100 EDGE DOWN strong to light.
+            if (knob <= 4) {
+                p.loopFade = LoopFade::Off;
+                p.loopFadeAmount = 0.0f;
+            } else if (knob <= 28) {
+                p.loopFade = LoopFade::Decay;
+                p.loopFadeAmount = 1.0f - (float)(knob - 5) / 23.0f * 0.95f;
+            } else if (knob <= 52) {
+                p.loopFade = LoopFade::Build;
+                p.loopFadeAmount = 0.05f + (float)(knob - 29) / 23.0f * 0.95f;
+            } else if (knob <= 76) {
+                p.loopFade = LoopFade::EdgeUp;
+                p.loopFadeAmount = 0.05f + (float)(knob - 53) / 23.0f * 0.95f;
+            } else {
+                p.loopFade = LoopFade::EdgeDown;
+                p.loopFadeAmount = 1.0f - (float)(knob - 77) / 23.0f * 0.95f;
+            }
             break;
         }
         case P_LOOP_COUNT: p.loopCount = (int)(value + 0.5f); break;
@@ -187,7 +194,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.2.0",
+    "org.looptail.resona", "Loop+Tail", "0.2.1",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

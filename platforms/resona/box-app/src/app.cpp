@@ -27,11 +27,11 @@ namespace {
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
 static constexpr uint16_t kStoreVersion = 2u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.0";
+static constexpr const char *kPackVersion = "0.2.1";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 3218724732u;
+static constexpr uint32_t kPackCrc = 3315404420u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -108,7 +108,7 @@ static uint8_t page_of(uint32_t param)
 
 static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
 static constexpr uint16_t COL_INK = RESONA_RGB(232, 227, 211);
-static constexpr uint16_t COL_MUTED = RESONA_RGB(116, 111, 103);
+static constexpr uint16_t COL_MUTED = RESONA_RGB(178, 172, 160);
 static constexpr uint16_t COL_GRID = RESONA_RGB(64, 62, 58);
 static constexpr uint16_t COL_CYAN = RESONA_RGB(39, 206, 212);
 static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(18, 59, 63);
@@ -241,8 +241,8 @@ static void sync_all_dsp(AppState &s)
         if (i == P_FADE) continue;
         if (i == P_RECORD_MODE) {
             s.fx.param(s.handle, 1u,
-                       s.store.values[P_RECORD_MODE] +
-                           s.store.values[P_FADE] * 2.0f);
+                       s.store.values[P_FADE] * 2.0f +
+                           s.store.values[P_RECORD_MODE]);
         } else {
             s.fx.param(s.handle, i < P_FADE ? i : i - 1u, s.store.values[i]);
         }
@@ -336,7 +336,7 @@ static bool is_toggle(uint32_t param)
 
 static bool is_choice(uint32_t param)
 {
-    return param == P_RECORD_MODE || param == P_FADE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
+    return param == P_RECORD_MODE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
 }
 
 static void apply_turn(AppState &s, uint32_t param, int32_t detents)
@@ -350,7 +350,7 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
         step = 1.0f;
     } else if (param == P_RECORD_TIME) {
         step = 0.1f;
-    } else if (param == P_THRESHOLD) {
+    } else if (param == P_THRESHOLD || param == P_FADE) {
         step = 1.0f;
     } else {
         step = (kMax[param] - kMin[param]) * 0.02f;
@@ -442,6 +442,24 @@ static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t 
                    cy - scale_q14(9, cos_deg(a)), ink(m, COL_CYAN));
     char num[16];
     const float v = s.store.values[param];
+    if (param == P_FADE) {
+        const int32_t knob = (int32_t)(v + 0.5f);
+        const char *type = "OFF";
+        int32_t pct = 0;
+        if (knob > 4 && knob <= 28) { type = "DECAY"; pct = 100 - (knob - 5) * 95 / 23; }
+        else if (knob > 28 && knob <= 52) { type = "BUILD"; pct = 5 + (knob - 29) * 95 / 23; }
+        else if (knob > 52 && knob <= 76) { type = "EDGE UP"; pct = 5 + (knob - 53) * 95 / 23; }
+        else if (knob > 76) { type = "EDGE DN"; pct = 100 - (knob - 77) * 95 / 23; }
+        if (knob <= 4) {
+            s.p->format(num, sizeof(num), "OFF");
+        } else {
+            s.p->format(num, sizeof(num), "%s %d%%", type, pct);
+        }
+        text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+        const uint32_t fsc = text_w(1, num) <= 76 ? 1 : 1;
+        text_c(ui, cx, cy + 18, fsc, m == Rest ? COL_INK : line, num);
+        return;
+    }
     if (param == P_RECORD_TIME) {
         const int32_t whole = (int32_t)v;
         const int32_t tenth = (int32_t)((v - (float)whole) * 10.0f + 0.5f);
@@ -503,7 +521,7 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
     }
     text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
     const char *txt = choices[choice];
-    const uint32_t sc = text_w(2, txt) <= 72 ? 2 : 1;
+    const uint32_t sc = 1;
     text_c(ui, cx, cy + 18, sc, m == Rest ? COL_INK : line, txt);
 }
 
