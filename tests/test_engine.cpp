@@ -211,6 +211,94 @@ int main() {
         }
     }
 
+    // Ending reaches true silence with no abrupt jump, and peaks
+    // keep safety margin below full scale (preset 48 defaults).
+    {
+        Rig rig;
+        Params p;  // defaults: REC2 FIXED LOOP4 DELAY50 TAIL200 HALL1000
+        rig.engine.setParams(p);
+        int n = (int)(16.0f * kRate);
+        std::vector<float> in(n, 0.0f), out(n, 0.0f);
+        for (int i = 0; i < (int)kRate; ++i) {
+            float t = i / kRate;
+            in[i] = 0.9f * std::exp(-t * 2.0f) *
+                    std::sin(2.0f * 3.14159265f * 220.0f * t);
+        }
+        rig.engine.process(in.data(), out.data(), n);
+        float peak = 0.0f, maxJump = 0.0f;
+        int last = 0;
+        for (int i = 0; i < n; ++i) {
+            peak = std::max(peak, std::fabs(out[i]));
+            if (i) maxJump = std::max(maxJump, std::fabs(out[i] - out[i - 1]));
+            if (std::fabs(out[i]) > 0.001f) last = i;
+        }
+        std::printf("preset48 peak %.3f maxJump %.3f last %.3fs\n",
+                    peak, maxJump, last / kRate);
+        CHECK(peak < 0.95f, "preset48 peak keeps safety margin");
+        CHECK(maxJump < 0.10f, "preset48 no abrupt jump");
+        CHECK(std::fabs(out[last]) < 0.002f &&
+              std::fabs(out[n - 1]) < 0.0005f,
+              "ending reaches true silence");
+    }
+
+    // Stacked layers keep peak below full scale with margin.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 0.5f;
+        rig.engine.setParams(p);
+        int n = (int)(8.0f * kRate);
+        std::vector<float> in(n, 0.0f), out(n, 0.0f);
+        for (int k = 0; k < 4; ++k) {
+            int start = (int)(k * 0.5f * kRate);
+            for (int i = 0; i < (int)kRate && start + i < n; ++i) {
+                float t = i / kRate;
+                in[start + i] += 0.9f * std::exp(-t * 2.0f) *
+                    std::sin(2.0f * 3.14159265f * 220.0f * t);
+            }
+        }
+        rig.engine.process(in.data(), out.data(), n);
+        float peak = 0.0f;
+        for (float v : out) peak = std::max(peak, std::fabs(v));
+        std::printf("stacked4 peak %.3f\n", peak);
+        CHECK(peak < 0.95f, "stacked layers peak below full scale");
+    }
+
+    // Reverb type switch during sound: bounded, finite, dry survives.
+    {
+        Rig rig;
+        Params p; p.reverbType = ReverbType::Hall;
+        rig.engine.setParams(p);
+        auto out1 = rig.run(1.0f, true, 0.5f);
+        p.reverbType = ReverbType::Cloud;
+        p.reverbTailMs = 3000.0f;
+        rig.engine.setParams(p);
+        auto out2 = rig.run(2.0f, true, 0.5f);
+        bool ok = true;
+        float peak = 0.0f;
+        for (float v : out2) {
+            if (!std::isfinite(v)) ok = false;
+            peak = std::max(peak, std::fabs(v));
+        }
+        CHECK(ok && peak > 0.05f && peak < 0.95f,
+              "reverb type switch bounded and audible");
+        (void)out1;
+    }
+
+    // Output guard: bad input values never silence later dry playing.
+    {
+        Rig rig;
+        std::vector<float> in(4800, 0.0f), out(4800, 0.0f);
+        in[100] = std::nan("");
+        in[200] = 1.0e30f;
+        rig.engine.process(in.data(), out.data(), 4800);
+        bool finite = true;
+        for (float v : out) if (!std::isfinite(v)) finite = false;
+        std::vector<float> in2(48000, 0.01f), out2(48000, 0.0f);
+        rig.engine.process(in2.data(), out2.data(), 48000);
+        CHECK(finite && std::fabs(out2[24000]) > 0.001f,
+              "bad values do not silence dry");
+    }
+
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",
                 failures);
     return failures ? 1 : 0;

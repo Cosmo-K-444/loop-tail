@@ -1,4 +1,4 @@
-// app.cpp: Loop+Tail Box App v0.2.8 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.2.9 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Four pages:
@@ -187,6 +187,9 @@ struct AppState {
     uint8_t page;  // 0 LOOP, 1 DELAY, 2 REVERB, 3 PRESET
     bool editing;
     bool dirty;
+    uint8_t meter_in;   // platform meter levels 0..9
+    uint8_t meter_out;
+    uint32_t frame_count;
 };
 
 static float clampf(float v, float lo, float hi)
@@ -629,6 +632,24 @@ static void draw_preset_page(AppState &s, const resona_ui *ui)
     }
 }
 
+// Meter bars on every page: output level vertical on the left edge,
+// input level vertical on the right edge. Simple bars, no peak hold,
+// red near the top. Levels come from the platform meters() call,
+// which reports 0..9 for input and output.
+static void draw_meter_bar(const resona_ui *ui, int32_t x, uint8_t level)
+{
+    const int32_t top = 34;
+    const int32_t seg_h = 11;
+    const int32_t gap = 2;
+    for (int32_t i = 0; i < 9; ++i) {
+        const int32_t y = top + (8 - i) * (seg_h + gap);
+        const bool lit = (int32_t)level > i;
+        const uint16_t c = !lit ? COL_GRID
+                           : i >= 7 ? COL_RED : COL_CYAN;
+        ui->rect(ui->ctx, x, y, 4, seg_h, c);
+    }
+}
+
 static void draw_screen(AppState &s)
 {
     uint16_t *px = nullptr;
@@ -687,6 +708,8 @@ static void draw_screen(AppState &s)
     } else {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL select - CUST change");
     }
+    draw_meter_bar(ui, 0, s.meter_out);
+    draw_meter_bar(ui, 316, s.meter_in);
     s.p->screen_present(0, 0, 320, 172);
     s.dirty = false;
 }
@@ -706,6 +729,9 @@ static int init(void *state, const resona_platform *platform)
     s->job_error = 0;
     s->editing = false;
     s->dirty = true;
+    s->meter_in = 0u;
+    s->meter_out = 0u;
+    s->frame_count = 0u;
     store_load(*s);
     s->page = page_of(s->store.selected);
     refresh_chain(*s);
@@ -811,6 +837,17 @@ static void frame(void *state, uint32_t ms)
     AppState *s = static_cast<AppState *>(state);
     (void)ms;
     poll_job(*s);
+    // Meters refresh about ten times a second (frame runs about
+    // thirty times a second), redrawn only when a level changed.
+    if ((++s->frame_count % 3u) == 0u && s->p->meters) {
+        uint8_t in_m = 0u, out_m = 0u, cpu_m = 0u;
+        s->p->meters(&in_m, &out_m, &cpu_m);
+        if (in_m != s->meter_in || out_m != s->meter_out) {
+            s->meter_in = in_m;
+            s->meter_out = out_m;
+            s->dirty = true;
+        }
+    }
     if (s->dirty) draw_screen(*s);
 }
 

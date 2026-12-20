@@ -45,6 +45,13 @@ float clampf(float v, float lo, float hi) { return ltMin(hi, ltMax(lo, v)); }
 
 float dbToGain(float db) { return ltPow10(db / 20.0f); }
 
+// Approved output guard: a bad value (not-a-number or huge) must never
+// silence the dry playing. Anything outside a sane range becomes zero
+// for that wet path; the dry path is checked the same way.
+float sanitize(float v) {
+    return (v >= -4.0f && v <= 4.0f) ? v : 0.0f;
+}
+
 int16_t toPool(float v) {
     return static_cast<int16_t>(clampf(v, -1.0f, 1.0f) * 32767.0f);
 }
@@ -116,6 +123,11 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds,
     shimmerState_ = 0.0f;
     cloudRamp_ = 0.0f;
     reverbTailRemaining_ = 0.0f;
+    reverbActiveType_ = params_.reverbType;
+    reverbPendingType_ = params_.reverbType;
+    reverbFade_ = 1.0f;
+    reverbFadeState_ = 0;
+    layerGain_ = 1.0f;
     retuneReverb();
     return true;
 }
@@ -130,9 +142,13 @@ void Engine::setParams(const Params& p) {
     q.delayTailMs = clampf(q.delayTailMs, 0.0f, 10000.0f);
     TailRange range = reverbTailRange(q.reverbType);
     q.reverbTailMs = clampf(q.reverbTailMs, range.minMs, range.maxMs);
-    bool typeChanged = q.reverbType != params_.reverbType;
     params_ = q;
-    if (typeChanged) retuneReverb();
+    if (q.reverbType != reverbActiveType_) {
+        // Fade out, retune, fade in inside processReverb. Clearing the
+        // whole reverb memory here silenced the pedal on type change.
+        reverbPendingType_ = q.reverbType;
+        if (reverbFadeState_ == 0) reverbFadeState_ = 1;
+    }
 }
 
 int Engine::activeLayers() const {
@@ -246,7 +262,7 @@ void Engine::retuneReverb() {
                                           1422, 1491, 1557, 1617};
     static const int kAllpassBase[kAllpasses] = {556, 441, 341, 225};
     float scale = 1.0f;
-    switch (params_.reverbType) {
+    switch (reverbActiveType_) {
         case ReverbType::Room:    scale = 0.55f; break;
         case ReverbType::Hall:    scale = 1.0f;  break;
         case ReverbType::Plate:   scale = 0.85f; break;
@@ -268,9 +284,10 @@ void Engine::retuneReverb() {
         allpasses_[i] = {reverbLine_ + at, size, 0};
         at += static_cast<size_t>(size);
     }
-    if (reverbLine_ != nullptr)
-        ltClear(reverbLine_, (size_t)reverbCapacity_ * sizeof(float));
+    // No whole-memory clear: old samples fade in under the new tuning
+    // while reverbFade_ ramps back up. Filter states restart clean.
     cloudRamp_ = 0.0f;
+    shimmerState_ = 0.0f;
 }
 
 float Engine::processDelay(float input) {
@@ -354,25 +371,39 @@ float Engine::processDelay(float input) {
     delayLine_[delayWrite_] = write;
     delayWrite_ = (delayWrite_ + 1) % delayCapacity_;
 
-    float envelope = 1.0f;
-    if (delayTailRemaining_ > 0.0f) {
-        {
-            const float t = clampf(delayTailRemaining_ / delayTailTotal_, 0.0f, 1.0f);
-            const float sv = ltSin(1.57079633f * t);
-            envelope = sv * sv;
-        }
-        delayTailRemaining_ -= 1.0f;
-    } else if (input == 0.0f) {
-        envelope = 0.0f;
-    }
-    return delayed * envelope;
+    // No output envelope: the old timer envelope snapped to zero on
+    // exact-zero input samples and back to full after expiry, which
+    // clicked. The ending fades through the tail-feed gain and the
+    // feedback decay, both smooth, reaching true silence.
+    if (delayTailRemaining_ > 0.0f) delayTailRemaining_ -= 1.0f;
+    return sanitize(delayed);
 }
 
 float Engine::processReverb(float input) {
+    // Type change: fade wet out over about 20 ms, retune, fade in.
+    if (reverbFadeState_ == 1) {
+        reverbFade_ -= 1.0f / (0.020f * sampleRate_);
+        if (reverbFade_ <= 0.0f) {
+            reverbFade_ = 0.0f;
+            reverbActiveType_ = reverbPendingType_;
+            retuneReverb();
+            reverbFadeState_ = 2;
+        }
+    } else if (reverbFadeState_ == 2) {
+        reverbFade_ += 1.0f / (0.020f * sampleRate_);
+        if (reverbFade_ >= 1.0f) {
+            reverbFade_ = 1.0f;
+            reverbFadeState_ = 0;
+            if (params_.reverbType != reverbActiveType_) {
+                reverbPendingType_ = params_.reverbType;
+                reverbFadeState_ = 1;
+            }
+        }
+    }
     float tailSeconds = params_.reverbTailMs * 0.001f;
     float damp = 0.5f;
     float wetGain = 0.33f;
-    switch (params_.reverbType) {
+    switch (reverbActiveType_) {
         case ReverbType::Room:    damp = 0.65f; wetGain = 0.28f; break;
         case ReverbType::Hall:    damp = 0.5f;  wetGain = 0.33f; break;
         case ReverbType::Plate:   damp = 0.25f; wetGain = 0.36f; break;
@@ -382,14 +413,14 @@ float Engine::processReverb(float input) {
     }
 
     float feed = input;
-    if (params_.reverbType == ReverbType::Cloud) {
+    if (reverbActiveType_ == ReverbType::Cloud) {
         // Slow diffuse attack: input ramps in over about half a second.
         cloudRamp_ = ltMin(1.0f, cloudRamp_ + 1.0f / (0.5f * sampleRate_));
         feed *= cloudRamp_;
     } else {
         cloudRamp_ = 0.0f;
     }
-    if (params_.reverbType == ReverbType::Shimmer) {
+    if (reverbActiveType_ == ReverbType::Shimmer) {
         // Octave-up glow: recirculate a pitch-doubled copy of the wash.
         shimmerLine_[shimmerWrite_] = shimmerState_;
         shimmerWrite_ = (shimmerWrite_ + 1) & 4095;
@@ -420,25 +451,19 @@ float Engine::processReverb(float input) {
         ap.pos = (ap.pos + 1) % ap.size;
         wet = out;
     }
-    if (params_.reverbType == ReverbType::Spring) {
+    if (reverbActiveType_ == ReverbType::Spring) {
         // Amp-tank drip: a second short allpass pass with brighter damping
         // is approximated by emphasizing the early wash.
         wet *= 1.15f;
     }
     shimmerState_ = wet;
 
-    float envelope = 1.0f;
-    if (reverbTailRemaining_ > 0.0f) {
-        {
-            const float t = clampf(reverbTailRemaining_ / reverbTailTotal_, 0.0f, 1.0f);
-            const float sv = ltSin(1.57079633f * t);
-            envelope = sv * sv;
-        }
-        reverbTailRemaining_ -= 1.0f;
-    } else if (input == 0.0f) {
-        envelope = 0.0f;
-    }
-    return wet * wetGain * envelope;
+    // No output envelope, same reason as the delay: the timer
+    // envelope cut audible reverb to silence and clicked on
+    // exact-zero input samples. Ending fades via tail-feed gain and
+    // feedback decay to true silence.
+    if (reverbTailRemaining_ > 0.0f) reverbTailRemaining_ -= 1.0f;
+    return sanitize(wet * wetGain * reverbFade_);
 }
 
 void Engine::process(const float* in, float* out, int n) {
@@ -452,7 +477,7 @@ void Engine::process(const float* in, float* out, int n) {
     const float edgeFade = ltMax(1.0f, 0.002f * sampleRate_);
 
     for (int i = 0; i < n; ++i) {
-        float dry = in[i];
+        float dry = sanitize(in[i]);
         preBuffer_[preWrite_] = dry;
         preWrite_ = (preWrite_ + 1) & (kPreBufferSamples - 1);
 
@@ -491,10 +516,16 @@ void Engine::process(const float* in, float* out, int n) {
                     continue;
                 }
                 {
-                    const float feedFadeSamples = ltMax(1.0f, 0.010f * sampleRate_);
-                    const float feedGain = clampf(
-                        static_cast<float>(layer.feedRemaining) / feedFadeSamples,
+                    // Ending fade: the recording feeds delay and reverb
+                    // while fading smoothly to zero over the whole
+                    // feed, so the ending reaches true silence with
+                    // no cut. The last 10 ms ramp is inside this curve.
+                    const float t = clampf(
+                        static_cast<float>(layer.feedRemaining) /
+                            static_cast<float>(layer.feedTotal),
                         0.0f, 1.0f);
+                    const float sv = ltSin(1.57079633f * t);
+                    const float feedGain = sv * sv;
                     tailFeed += fromPool(pool_[layer.poolOffset + layer.pos]) *
                                 loopGain * feedGain;
                 }
@@ -574,6 +605,8 @@ void Engine::process(const float* in, float* out, int n) {
                                 longestTailMs * 0.001f * sampleRate_);
                             layer.feedRemaining =
                                 ltMin(layer.length, tailSamples);
+                            layer.feedTotal =
+                                ltMax<size_t>(1, layer.feedRemaining);
                         } else {
                             freeRegion(layer.poolOffset);
                             layer.active = false;
@@ -595,23 +628,50 @@ void Engine::process(const float* in, float* out, int n) {
             }
         }
 
+        // Automatic level by layer count: one layer full, two about
+        // 70 percent each, four about 50 percent each. Smoothed over
+        // about 20 ms so level changes do not click. Live dry playing
+        // stays full level; loops, tail feed and wet take the gain.
+        {
+            int sounding = 0;
+            for (const auto& layer : layers_)
+                if (layer.active && layer.state != 0) ++sounding;
+            const float target = sounding <= 1
+                ? 1.0f
+                : 1.0f / ltExp(0.5f * (sounding == 2 ? 0.69314718f
+                                        : sounding == 3 ? 1.09861229f
+                                        : sounding == 4 ? 1.38629436f
+                                        : sounding <= 6 ? 1.79175947f
+                                        : sounding <= 8 ? 2.07944154f
+                                                        : 2.77258872f));
+            layerGain_ += (target - layerGain_) *
+                          (1.0f / (0.020f * sampleRate_));
+        }
+        const float wetFeed = dry + (layerSum + tailFeed) * layerGain_;
         float delayOut = 0.0f;
         float reverbOut = 0.0f;
         if (params_.delayOn && params_.delayTailMs > 0.0f)
-            delayOut = processDelay(dry + layerSum + tailFeed);
+            delayOut = processDelay(wetFeed);
         if (params_.reverbOn && params_.reverbTailMs > 0.0f)
-            reverbOut = processReverb(dry + layerSum + tailFeed);
+            reverbOut = processReverb(wetFeed);
 
         {
-            float mixed = dry + layerSum + (delayOut + reverbOut) * loopGain;
-            // Soft limiter: below 0.8 unchanged, peaks rounded toward
-            // full scale so stacked layers do not clip hard.
+            // Fixed safety margin before the limiter: loops and wet
+            // sit at 80 percent and wet at 45 percent, live dry
+            // stays full, so stacked
+            // peaks keep headroom instead of hitting full scale.
+            float mixed = dry + 0.80f * layerSum * layerGain_ +
+                          0.45f * (delayOut + reverbOut) * loopGain;
+            mixed = sanitize(mixed);
+            // Soft limiter with safety margin: below 0.7 unchanged,
+            // peaks rounded toward a 0.92 ceiling, never full scale,
+            // so stacked layers keep headroom instead of clipping.
             const float ax = ltFabs(mixed);
-            if (ax > 0.8f) {
-                const float z = (ax - 0.8f) / 0.2f;
+            if (ax > 0.7f) {
+                const float z = (ax - 0.7f) / 0.22f;
                 const float e = ltExp(2.0f * ltMin(z, 4.0f));
                 const float th = (e - 1.0f) / (e + 1.0f);
-                mixed = (mixed < 0.0f ? -1.0f : 1.0f) * (0.8f + 0.2f * th);
+                mixed = (mixed < 0.0f ? -1.0f : 1.0f) * (0.7f + 0.22f * th);
             }
             out[i] = mixed;
         }

@@ -83,6 +83,7 @@ private:
         uint64_t bornAt = 0;
         int quietSamples = 0;       // auto mode gap tracking
         size_t feedRemaining = 0;  // tail feed samples left
+        size_t feedTotal = 1;      // tail feed samples at start
     };
 
     struct Region { size_t offset; size_t size; bool used; };
@@ -136,6 +137,13 @@ private:
     int shimmerCapacity_ = 4096;
     int shimmerWrite_ = 0;
     float cloudRamp_ = 0.0f;
+    // Reverb type change: fade out, retune, fade in. No whole-memory
+    // clear inside the audio path.
+    ReverbType reverbActiveType_ = ReverbType::Hall;
+    ReverbType reverbPendingType_ = ReverbType::Hall;
+    float reverbFade_ = 1.0f;
+    int reverbFadeState_ = 0;  // 0 none, 1 fading out, 2 fading in
+    float layerGain_ = 1.0f;   // automatic level by layer count, smoothed
 
     bool allocRegion(size_t samples, size_t& offset, size_t& capacity);
     void freeRegion(size_t offset);
