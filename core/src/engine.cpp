@@ -72,7 +72,8 @@ TailRange reverbTailRange(ReverbType type) {
     return {0.0f, 4000.0f, 1000.0f};
 }
 
-bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
+bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds,
+                  const Workspace& workspace) {
     if (sampleRate < 8000.0f || pool == nullptr || poolSeconds < 0.5f) return false;
     sampleRate_ = sampleRate;
     pool_ = pool;
@@ -89,8 +90,12 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
 
     delayCapacity_ = ltMin(kDelayMaxSamples,
                                static_cast<int>(sampleRate_ * 1.05f));
-    delayLine_ = delayStorage_;
-    ltClear(delayStorage_, sizeof(delayStorage_));
+    if (workspace.delay != nullptr && workspace.delaySamples >= delayCapacity_) {
+        delayLine_ = workspace.delay;
+    } else {
+        delayLine_ = delayStorage_;
+    }
+    ltClear(delayLine_, (size_t)delayCapacity_ * sizeof(float));
     delayWrite_ = 0;
     delayReadPos_ = 0.0f;
     delayFilterState_ = 0.0f;
@@ -98,8 +103,22 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
     pitchRatio_ = 1.0f;
     wobblePhase_ = 0.0f;
 
-    ltClear(reverbStorage_, sizeof(reverbStorage_));
-    ltClear(shimmerBuf_, sizeof(shimmerBuf_));
+    if (workspace.reverb != nullptr && workspace.reverbSamples >= 24576) {
+        reverbLine_ = workspace.reverb;
+        reverbCapacity_ = workspace.reverbSamples;
+    } else {
+        reverbLine_ = reverbStorage_;
+        reverbCapacity_ = 24576;
+    }
+    if (workspace.shimmer != nullptr && workspace.shimmerSamples >= 4096) {
+        shimmerLine_ = workspace.shimmer;
+        shimmerCapacity_ = 4096;
+    } else {
+        shimmerLine_ = shimmerBuf_;
+        shimmerCapacity_ = 4096;
+    }
+    ltClear(reverbLine_, (size_t)reverbCapacity_ * sizeof(float));
+    ltClear(shimmerLine_, (size_t)shimmerCapacity_ * sizeof(float));
     shimmerWrite_ = 0;
     shimmerRead_ = 0.0f;
     shimmerState_ = 0.0f;
@@ -248,16 +267,17 @@ void Engine::retuneReverb() {
     for (int i = 0; i < kCombs; ++i) {
         int size = ltMax(16, static_cast<int>(kCombBase[i] * scale * rateScale));
         size = ltMin(size, 8192);
-        combs_[i] = {reverbStorage_ + at, size, 0, 0.0f};
+        combs_[i] = {reverbLine_ + at, size, 0, 0.0f};
         at += static_cast<size_t>(size);
     }
     for (int i = 0; i < kAllpasses; ++i) {
         int size = ltMax(8, static_cast<int>(kAllpassBase[i] * scale * rateScale));
         size = ltMin(size, 4096);
-        allpasses_[i] = {reverbStorage_ + at, size, 0};
+        allpasses_[i] = {reverbLine_ + at, size, 0};
         at += static_cast<size_t>(size);
     }
-    ltClear(reverbStorage_, sizeof(reverbStorage_));
+    if (reverbLine_ != nullptr)
+        ltClear(reverbLine_, (size_t)reverbCapacity_ * sizeof(float));
     cloudRamp_ = 0.0f;
 }
 
@@ -349,14 +369,14 @@ float Engine::processReverb(float input) {
     }
     if (params_.reverbType == ReverbType::Shimmer) {
         // Octave-up glow: recirculate a pitch-doubled copy of the wash.
-        shimmerBuf_[shimmerWrite_] = shimmerState_;
+        shimmerLine_[shimmerWrite_] = shimmerState_;
         shimmerWrite_ = (shimmerWrite_ + 1) & 4095;
         shimmerRead_ += 2.0f;
         while (shimmerRead_ >= 4096.0f) shimmerRead_ -= 4096.0f;
         int p0 = static_cast<int>(shimmerRead_) & 4095;
         int p1 = (p0 + 1) & 4095;
         float pf = shimmerRead_ - ltFloor(shimmerRead_);
-        float up = shimmerBuf_[p0] * (1.0f - pf) + shimmerBuf_[p1] * pf;
+        float up = shimmerLine_[p0] * (1.0f - pf) + shimmerLine_[p1] * pf;
         feed = clampf(feed + up * 0.15f, -1.5f, 1.5f);
     }
 

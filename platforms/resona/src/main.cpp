@@ -28,11 +28,16 @@ struct State {
     bool poolBound;
 };
 
+// Pool plus delay/reverb/shimmer workspace in PSRAM, so module state
+// in fast SRAM stays small.
 const resona_buffer_request kBufferRequests[] = {
     {1, RESONA_MEMORY_PSRAM, kPoolSamples * sizeof(int16_t), 128},
+    {2, RESONA_MEMORY_PSRAM, 48000 * sizeof(float), 128},
+    {3, RESONA_MEMORY_PSRAM, 24576 * sizeof(float), 128},
+    {4, RESONA_MEMORY_PSRAM, 4096 * sizeof(float), 128},
 };
 const resona_memory_profile kMemory = {
-    RESONA_MEMORY_VERSION, sizeof(resona_memory_profile), 1, kBufferRequests,
+    RESONA_MEMORY_VERSION, sizeof(resona_memory_profile), 4, kBufferRequests,
 };
 
 void apply_param(State *st, uint32_t index, float value)
@@ -84,9 +89,25 @@ void init(void *s, const resona_host *host)
         host->memory) {
         const resona_buffer *b = resona_buffer_find(host->memory, 1);
         if (b && b->data) {
+            Workspace ws;
+            const resona_buffer *d = resona_buffer_find(host->memory, 2);
+            if (d && d->data) {
+                ws.delay = static_cast<float *>(d->data);
+                ws.delaySamples = (int)(d->bytes / sizeof(float));
+            }
+            const resona_buffer *r = resona_buffer_find(host->memory, 3);
+            if (r && r->data) {
+                ws.reverb = static_cast<float *>(r->data);
+                ws.reverbSamples = (int)(r->bytes / sizeof(float));
+            }
+            const resona_buffer *h = resona_buffer_find(host->memory, 4);
+            if (h && h->data) {
+                ws.shimmer = static_cast<float *>(h->data);
+                ws.shimmerSamples = (int)(h->bytes / sizeof(float));
+            }
             float seconds = (float)(b->bytes / sizeof(int16_t)) / 48000.0f;
             st->poolBound = st->engine.init(
-                48000.0f, static_cast<int16_t *>(b->data), seconds);
+                48000.0f, static_cast<int16_t *>(b->data), seconds, ws);
         }
     }
     screen_init(st->screen, "LOOP+TAIL");

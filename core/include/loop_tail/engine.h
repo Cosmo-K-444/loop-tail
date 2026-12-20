@@ -35,6 +35,18 @@ TailRange reverbTailRange(ReverbType type);
 // Loop+Tail engine. Mono. No allocation after init: the caller owns the
 // recording pool buffer (16 seconds in the design) and the engine carves
 // layer recordings out of it.
+// Optional caller-owned workspace for the delay line, reverb network
+// and shimmer buffer. Platforms with external memory pass buffers here
+// so module state stays small; null fields use internal storage.
+struct Workspace {
+    float* delay = nullptr;
+    int delaySamples = 0;
+    float* reverb = nullptr;
+    int reverbSamples = 0;
+    float* shimmer = nullptr;
+    int shimmerSamples = 0;
+};
+
 class Engine {
 public:
     static constexpr int kMaxLayers = 32;
@@ -42,7 +54,8 @@ public:
     // pool: caller-owned 16-bit buffer (compact storage: 16 seconds mono
     // is about 1.5 MB at 48 kHz); poolSeconds: its length in seconds at
     // sampleRate. Returns false if arguments are unusable.
-    bool init(float sampleRate, int16_t* pool, float poolSeconds);
+    bool init(float sampleRate, int16_t* pool, float poolSeconds,
+              const Workspace& workspace = Workspace{});
 
     void setParams(const Params& params);
     const Params& params() const { return params_; }
@@ -108,11 +121,15 @@ private:
     Comb combs_[kCombs]{};
     Allpass allpasses_[kAllpasses]{};
     float reverbStorage_[24576]{};
+    float* reverbLine_ = nullptr;
+    int reverbCapacity_ = 0;
     float reverbTailRemaining_ = 0.0f;
     float reverbTailTotal_ = 1.0f;
     float shimmerState_ = 0.0f;
     float shimmerRead_ = 0.0f;
     float shimmerBuf_[4096]{};
+    float* shimmerLine_ = nullptr;
+    int shimmerCapacity_ = 4096;
     int shimmerWrite_ = 0;
     float cloudRamp_ = 0.0f;
 
