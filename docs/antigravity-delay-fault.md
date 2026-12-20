@@ -1,5 +1,7 @@
 # Delay fault: one repeat at LOOP 0
 
+Repo: `E:\antigravity\loop-tail`, branch `core-engine`. Work there.
+
 Find the root cause in code. Smallest fix. Add or update tests.
 
 ## Fault
