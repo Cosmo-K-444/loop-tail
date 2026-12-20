@@ -1,4 +1,4 @@
-// app.cpp: Loop+Tail Box App v0.1 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.2.6 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Four pages:
@@ -15,6 +15,15 @@
 // the single writer while it owns audio. Raw MIDI arrives here:
 // fixed CC map CC20..CC31 in parameter order, program change 0..7
 // loads internal presets. Settings and presets persist in app_store.
+// TLMan preset manager talks SysEx: F0 7D 54 4C 01 cmd seq payload
+// checksum F7. Commands 01 current, 02 list, 03 read slot, 04 write
+// slot, 05 load slot, 06 save current into slot, 07 set current.
+// Replies use cmd|0x40, then a status byte (0 ok, 1 bad slot,
+// 2 empty slot, 3 bad payload). Values are scaled integers, each
+// sent as two 7-bit bytes, high first: (value - min) * scale, with
+// scale 1000 for REC TIME, 100 for THRESHOLD, 10 for DELAY TIME,
+// 1 for every other control. Checksum is the sum of every byte
+// after F0 and before the checksum, modulo 128.
 #include <resona/effects.hpp>
 #include <resona/libc.h>
 #include <resona/math.h>
@@ -400,6 +409,195 @@ static void move_selection(AppState &s, int32_t detents)
     s.dirty = true;
 }
 
+
+// TLMan SysEx protocol v1 (see header comment). Scaling table must
+// match tools/tlman/tlman.py.
+static constexpr float kScale[P_COUNT] = {
+    1000.0f, 1.0f, 1.0f, 100.0f, 1.0f, 10.0f, 1.0f,
+    1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+static constexpr uint8_t kSysexVersion = 1u;
+
+static uint32_t encode_value(uint32_t param, float v)
+{
+    const float scaled = (clampf(v, kMin[param], kMax[param]) - kMin[param]) *
+                         kScale[param];
+    return (uint32_t)(scaled + 0.5f);
+}
+
+static float decode_value(uint32_t param, uint32_t code)
+{
+    return clampf(kMin[param] + (float)code / kScale[param], kMin[param],
+                  kMax[param]);
+}
+
+static uint32_t put_values(uint8_t *out, const float *values)
+{
+    uint32_t n = 0u;
+    for (uint32_t i = 0; i < P_COUNT; ++i) {
+        const uint32_t code = encode_value(i, values[i]);
+        out[n++] = (uint8_t)((code >> 7) & 0x7Fu);
+        out[n++] = (uint8_t)(code & 0x7Fu);
+    }
+    return n;
+}
+
+static bool get_values(const uint8_t *in, float *values)
+{
+    for (uint32_t i = 0; i < P_COUNT; ++i) {
+        const uint32_t code =
+            ((uint32_t)(in[i * 2u] & 0x7Fu) << 7) | (uint32_t)(in[i * 2u + 1u] & 0x7Fu);
+        const uint32_t maxCode = encode_value(i, kMax[i]);
+        if (code > maxCode) return false;
+        values[i] = decode_value(i, code);
+    }
+    return true;
+}
+
+static void sysex_reply(AppState &s, uint32_t port, uint8_t cmd, uint8_t seq,
+                        uint8_t status, const uint8_t *payload, uint32_t payloadLen)
+{
+    uint8_t out[64];
+    uint32_t n = 0u;
+    out[n++] = 0xF0u;
+    out[n++] = 0x7Du;
+    out[n++] = 0x54u;  // 'T'
+    out[n++] = 0x4Cu;  // 'L'
+    out[n++] = kSysexVersion;
+    out[n++] = (uint8_t)(cmd | 0x40u);
+    out[n++] = (uint8_t)(seq & 0x7Fu);
+    out[n++] = status;
+    for (uint32_t i = 0; i < payloadLen && n < sizeof(out) - 2u; ++i)
+        out[n++] = (uint8_t)(payload[i] & 0x7Fu);
+    uint32_t sum = 0u;
+    for (uint32_t i = 1u; i < n; ++i) sum += out[i];
+    out[n++] = (uint8_t)(sum & 0x7Fu);
+    out[n++] = 0xF7u;
+    if (s.p->midi_send) s.p->midi_send(port, out, n);
+}
+
+// Returns true when the message was a TLMan SysEx frame.
+static bool apply_sysex(AppState &s, uint32_t port, const uint8_t *data,
+                        uint32_t len)
+{
+    if (len < 9u || data[0] != 0xF0u || data[1] != 0x7Du || data[2] != 0x54u ||
+        data[3] != 0x4Cu || data[len - 1u] != 0xF7u)
+        return false;
+    const uint8_t cmd = data[5];
+    const uint8_t seq = data[6];
+    if (data[4] != kSysexVersion) {
+        sysex_reply(s, port, cmd, seq, 3u, nullptr, 0u);
+        return true;
+    }
+    uint32_t sum = 0u;
+    for (uint32_t i = 1u; i + 2u < len; ++i) sum += data[i];
+    if ((uint8_t)(sum & 0x7Fu) != data[len - 2u]) {
+        sysex_reply(s, port, cmd, seq, 3u, nullptr, 0u);
+        return true;
+    }
+    const uint8_t *payload = data + 7u;
+    const uint32_t payloadLen = len - 9u;
+    uint8_t body[40];
+    switch (cmd) {
+        case 1u: {  // current settings
+            if (payloadLen != 0u) break;
+            body[0] = s.store.current_preset == 0xFFu
+                          ? 0x7Fu
+                          : s.store.current_preset;
+            const uint32_t n = put_values(body + 1u, s.store.values);
+            sysex_reply(s, port, cmd, seq, 0u, body, n + 1u);
+            return true;
+        }
+        case 2u: {  // list slots
+            if (payloadLen != 0u) break;
+            body[0] = s.store.preset_used;
+            body[1] = s.store.current_preset == 0xFFu
+                          ? 0x7Fu
+                          : s.store.current_preset;
+            body[2] = (uint8_t)kPresetCount;
+            sysex_reply(s, port, cmd, seq, 0u, body, 3u);
+            return true;
+        }
+        case 3u: {  // read slot
+            if (payloadLen != 1u) break;
+            const uint32_t slot = payload[0];
+            if (slot >= kPresetCount) {
+                sysex_reply(s, port, cmd, seq, 1u, nullptr, 0u);
+                return true;
+            }
+            body[0] = (uint8_t)slot;
+            body[1] = (s.store.preset_used & (1u << slot)) ? 1u : 0u;
+            const uint32_t n = put_values(body + 2u, s.store.presets[slot]);
+            sysex_reply(s, port, cmd, seq, 0u, body, n + 2u);
+            return true;
+        }
+        case 4u: {  // write slot
+            if (payloadLen != 1u + P_COUNT * 2u) break;
+            const uint32_t slot = payload[0];
+            if (slot >= kPresetCount) {
+                sysex_reply(s, port, cmd, seq, 1u, nullptr, 0u);
+                return true;
+            }
+            float values[P_COUNT];
+            if (!get_values(payload + 1u, values)) break;
+            for (uint32_t i = 0; i < P_COUNT; ++i)
+                s.store.presets[slot][i] = values[i];
+            s.store.preset_used |= (uint8_t)(1u << slot);
+            store_save(s);
+            s.dirty = true;
+            body[0] = (uint8_t)slot;
+            body[1] = s.store.preset_used;
+            sysex_reply(s, port, cmd, seq, 0u, body, 2u);
+            return true;
+        }
+        case 5u: {  // load slot
+            if (payloadLen != 1u) break;
+            const uint32_t slot = payload[0];
+            if (slot >= kPresetCount) {
+                sysex_reply(s, port, cmd, seq, 1u, nullptr, 0u);
+                return true;
+            }
+            if (!(s.store.preset_used & (1u << slot))) {
+                sysex_reply(s, port, cmd, seq, 2u, nullptr, 0u);
+                return true;
+            }
+            load_preset(s, slot);
+            body[0] = (uint8_t)slot;
+            sysex_reply(s, port, cmd, seq, 0u, body, 1u);
+            return true;
+        }
+        case 6u: {  // save current into slot
+            if (payloadLen != 1u) break;
+            const uint32_t slot = payload[0];
+            if (slot >= kPresetCount) {
+                sysex_reply(s, port, cmd, seq, 1u, nullptr, 0u);
+                return true;
+            }
+            save_preset(s, slot);
+            body[0] = (uint8_t)slot;
+            body[1] = s.store.preset_used;
+            sysex_reply(s, port, cmd, seq, 0u, body, 2u);
+            return true;
+        }
+        case 7u: {  // set current settings
+            if (payloadLen != P_COUNT * 2u) break;
+            float values[P_COUNT];
+            if (!get_values(payload, values)) break;
+            for (uint32_t i = 0; i < P_COUNT; ++i)
+                s.store.values[i] = values[i];
+            s.store.current_preset = 0xFFu;
+            sync_all_dsp(s);
+            store_save(s);
+            s.dirty = true;
+            sysex_reply(s, port, cmd, seq, 0u, nullptr, 0u);
+            return true;
+        }
+        default:
+            break;
+    }
+    sysex_reply(s, port, cmd, seq, 3u, nullptr, 0u);
+    return true;
+}
+
 // Fixed CC map CC20..CC31 in parameter order. Knobs scale 0..127 over
 // their range; choices divide the range; toggles switch at 64.
 static void apply_cc(AppState &s, uint8_t cc, uint8_t value)
@@ -640,7 +838,11 @@ static void event(void *state, const resona_app_event *ev)
             break;
         }
         case RESONA_APP_EV_MIDI: {
-            if (ev->u.midi.len >= 3u && ev->u.midi.data) {
+            if (ev->u.midi.data && ev->u.midi.len >= 1u &&
+                ev->u.midi.data[0] == 0xF0u) {
+                (void)apply_sysex(*s, ev->u.midi.port, ev->u.midi.data,
+                                  ev->u.midi.len);
+            } else if (ev->u.midi.len >= 3u && ev->u.midi.data) {
                 const uint8_t status = ev->u.midi.data[0] & 0xF0u;
                 if (status == 0xB0u) {
                     apply_cc(*s, (uint8_t)(ev->u.midi.data[1] & 0x7Fu),
