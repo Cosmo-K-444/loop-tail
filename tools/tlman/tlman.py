@@ -289,12 +289,25 @@ class WindowsMidiTransport:
     def _names(self, input_side):
         winmm = self._winmm
 
-        class Caps(ctypes.Structure):
+        class InCaps(ctypes.Structure):
             _fields_ = [("wMid", ctypes.c_ushort),
                         ("wPid", ctypes.c_ushort),
                         ("vDriverVersion", ctypes.c_uint),
                         ("szPname", ctypes.c_wchar * 32),
                         ("dwSupport", ctypes.c_uint)]
+
+        class OutCaps(ctypes.Structure):
+            _fields_ = [("wMid", ctypes.c_ushort),
+                        ("wPid", ctypes.c_ushort),
+                        ("vDriverVersion", ctypes.c_uint),
+                        ("szPname", ctypes.c_wchar * 32),
+                        ("wTechnology", ctypes.c_ushort),
+                        ("wVoices", ctypes.c_ushort),
+                        ("wNotes", ctypes.c_ushort),
+                        ("wChannelMask", ctypes.c_ushort),
+                        ("dwSupport", ctypes.c_uint)]
+
+        Caps = InCaps if input_side else OutCaps
 
         count = (winmm.midiInGetNumDevs() if input_side
                  else winmm.midiOutGetNumDevs())
