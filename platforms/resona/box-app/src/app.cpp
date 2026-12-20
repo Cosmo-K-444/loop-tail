@@ -31,7 +31,7 @@ static constexpr const char *kPackVersion = "0.2.0";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 1782325887u;
+static constexpr uint32_t kPackCrc = 3218724732u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
