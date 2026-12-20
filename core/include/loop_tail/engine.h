@@ -16,7 +16,7 @@ struct Params {
     RecordMode recordMode = RecordMode::Fixed;
     int loopCount = 4;                // 1 .. 16
     float thresholdDb = -36.0f;       // -60 .. -6
-    float loopLevelPercent = 80.0f;   // 0 .. 100
+    float loopLevelPercent = 100.0f;   // 0 .. 100
     LoopFade loopFade = LoopFade::Off;
     float loopFadeAmount = 0.0f;      // 0 .. 1, strength within the type
 

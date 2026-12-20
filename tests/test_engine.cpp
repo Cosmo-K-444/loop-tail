@@ -56,7 +56,7 @@ int main() {
     {
         Params p;
         CHECK(p.recordTimeSeconds == 2.0f && p.loopCount == 4 &&
-              p.thresholdDb == -36.0f && p.loopLevelPercent == 80.0f &&
+              p.thresholdDb == -36.0f && p.loopLevelPercent == 100.0f &&
               p.delayTimeMs == 50.0f && p.delayTailMs == 200.0f &&
               p.reverbType == ReverbType::Hall && p.reverbTailMs == 1000.0f,
               "design defaults");

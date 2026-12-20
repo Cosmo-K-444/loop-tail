@@ -72,7 +72,6 @@ void apply_param(State *st, uint32_t index, float value)
         }
         case P_LOOP_COUNT: p.loopCount = (int)(value + 0.5f); break;
         case P_THRESHOLD: p.thresholdDb = value; break;
-        case P_LOOP_LEVEL: p.loopLevelPercent = value; break;
         case P_DELAY_TIME: p.delayTimeMs = value; break;
         case P_DELAY_TAIL: p.delayTailMs = value; break;
         case P_DELAY_ON: p.delayOn = value >= 0.5f; break;
@@ -194,7 +193,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.2.3",
+    "org.looptail.resona", "Loop+Tail", "0.2.4",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

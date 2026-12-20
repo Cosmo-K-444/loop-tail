@@ -17,7 +17,7 @@ struct Cell {
 };
 constexpr Cell kCells[P_COUNT] = {
     {P_RECORD_TIME, 0, 0, 0}, {P_RECORD_MODE, 0, 0, 1}, {P_LOOP_COUNT, 0, 0, 2},
-    {P_THRESHOLD, 0, 1, 0},   {P_LOOP_LEVEL, 0, 1, 1},
+    {P_THRESHOLD, 0, 1, 0},
     {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
     {P_DELAY_CHAR, 1, 1, 0},
     {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
@@ -28,7 +28,7 @@ constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB_TYPE};
 
 uint8_t row_count(uint8_t page, uint8_t row)
 {
-    if (page == 0) return row == 0 ? 3 : 2;
+    if (page == 0) return row == 0 ? 3 : 1;
     if (page == 1) return row == 0 ? 3 : 1;
     return row == 0 ? 3 : 0;
 }
@@ -52,7 +52,6 @@ int knob_slot(uint32_t param)
         case P_RECORD_TIME: return 0;
         case P_LOOP_COUNT: return 1;
         case P_THRESHOLD: return 2;
-        case P_LOOP_LEVEL: return 3;
         case P_DELAY_TIME: return 4;
         case P_DELAY_TAIL: return 5;
         case P_REVERB_TAIL: return 6;

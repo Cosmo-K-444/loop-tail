@@ -25,13 +25,13 @@
 namespace {
 
 static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
-static constexpr uint16_t kStoreVersion = 2u;
+static constexpr uint16_t kStoreVersion = 3u;
 static constexpr const char *kPackId = "org.looptail.resona";
-static constexpr const char *kPackVersion = "0.2.3";
+static constexpr const char *kPackVersion = "0.2.4";
 // Pinned full-package CRC: the Box may hold more than one stored copy
 // of the module (preset imports), and an unpinned lookup then fails
 // with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
-static constexpr uint32_t kPackCrc = 232907047u;
+static constexpr uint32_t kPackCrc = 3880195873u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -39,7 +39,6 @@ enum Param : uint32_t {
     P_RECORD_MODE,
     P_LOOP_COUNT,
     P_THRESHOLD,
-    P_LOOP_LEVEL,
     P_FADE,
     P_DELAY_TIME,
     P_DELAY_TAIL,
@@ -51,19 +50,19 @@ enum Param : uint32_t {
     P_COUNT,
 };
 
-static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 80.0f, 0.0f, 50.0f,
+static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 0.0f, 50.0f,
                                         200.0f, 1.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
-static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 0.0f, 1.0f,
+static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 1.0f,
                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 4.0f, 200.0f,
+static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 200.0f,
                                         10000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
 static const char *const kNames[P_COUNT] = {
-    "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "LOOP LEVEL", "FADE",
+    "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "FADE",
     "DELAY TIME", "TAIL", "DELAY", "DELAY CHAR",
     "REVERB TYPE", "REVERB TAIL", "REVERB",
 };
 static const char *const kUnits[P_COUNT] = {
-    "s", "", "", "dB", "%", "", "ms", "ms", "", "", "", "ms", "",
+    "s", "", "", "dB", "", "ms", "ms", "", "", "", "ms", "",
 };
 static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
 static const char *const kFadeChoices[5] = {"OFF", "DECAY", "BUILD", "EDGE UP", "EDGE DN"};
@@ -78,7 +77,7 @@ struct Cell {
 };
 static constexpr Cell kCells[P_COUNT] = {
     {P_RECORD_TIME, 0, 0, 0}, {P_RECORD_MODE, 0, 0, 1}, {P_LOOP_COUNT, 0, 0, 2},
-    {P_THRESHOLD, 0, 1, 0},   {P_LOOP_LEVEL, 0, 1, 1}, {P_FADE, 0, 1, 2},
+    {P_THRESHOLD, 0, 1, 0},   {P_FADE, 0, 1, 1},
     {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
     {P_DELAY_CHAR, 1, 1, 0},
     {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
@@ -88,7 +87,7 @@ static constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB
 
 static uint8_t row_count(uint8_t page, uint8_t row)
 {
-    if (page == 0) return 3;
+    if (page == 0) return row == 0 ? 3 : 2;
     if (page == 1) return row == 0 ? 3 : 1;
     return row == 0 ? 3 : 0;
 }
@@ -347,7 +346,7 @@ static void apply_turn(AppState &s, uint32_t param, int32_t detents)
     }
     // One click, one step: ignore the raw detent count.
     static constexpr float kStep[P_COUNT] = {
-        0.1f, 1.0f, 1.0f, 1.0f, 2.0f, 1.0f, 5.0f,
+        0.1f, 1.0f, 1.0f, 1.0f, 1.0f, 5.0f,
         100.0f, 1.0f, 1.0f, 1.0f, 100.0f, 1.0f};
     const float dir = detents > 0 ? 1.0f : -1.0f;
     set_param(s, param, s.store.values[param] + kStep[param] * dir);

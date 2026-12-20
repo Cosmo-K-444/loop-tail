@@ -425,7 +425,7 @@ float Engine::processReverb(float input) {
 
 void Engine::process(const float* in, float* out, int n) {
     const float threshold = dbToGain(params_.thresholdDb);
-    const float loopGain = params_.loopLevelPercent * 0.01f;
+    const float loopGain = 1.0f;
     const float envAttack = 1.0f - ltExp(-1.0f / (0.001f * sampleRate_));
     const float envRelease = 1.0f - ltExp(-1.0f / (0.050f * sampleRate_));
     const int autoGapSamples = static_cast<int>(0.150f * sampleRate_);
@@ -580,9 +580,9 @@ void Engine::process(const float* in, float* out, int n) {
         float delayOut = 0.0f;
         float reverbOut = 0.0f;
         if (params_.delayOn && params_.delayTailMs > 0.0f)
-            delayOut = processDelay(layerSum + tailFeed);
+            delayOut = processDelay(dry + layerSum + tailFeed);
         if (params_.reverbOn && params_.reverbTailMs > 0.0f)
-            reverbOut = processReverb(layerSum + tailFeed);
+            reverbOut = processReverb(dry + layerSum + tailFeed);
 
         {
             float mixed = dry + layerSum + (delayOut + reverbOut) * loopGain;
