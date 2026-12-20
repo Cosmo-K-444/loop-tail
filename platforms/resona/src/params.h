@@ -51,15 +51,15 @@ const char *const kReverbTypeChoices[] = {"ROOM", "HALL", "PLATE", "SPRING", "CL
 
 const resona_param_ext kParamExt[P_COUNT] = {
     {0, 0.0f, 0, nullptr},
-    {RESONA_PARAM_STEPPED, 1.0f, 0, nullptr},
+    {0, 0.0f, 0, nullptr},  // folded code (mode + fade + strengths)
     {RESONA_PARAM_STEPPED, 1.0f, 0, nullptr},
     {0, 0.0f, 0, nullptr},
-    {0, 0.0f, 0, nullptr},
+    {0, 0.0f, 0, nullptr},  // folded code (delay ms + boosts)
     {0, 0.0f, 0, nullptr},
     {RESONA_PARAM_TOGGLE, 0.0f, 0, nullptr},
-    {RESONA_PARAM_CHOICE, 0.0f, 5, kDelayCharChoices},
-    {RESONA_PARAM_STEPPED, 1.0f, 0, nullptr},
-    {RESONA_PARAM_CHOICE, 0.0f, 6, kReverbTypeChoices},
+    {0, 0.0f, 0, nullptr},  // folded code (delay char + cloud + shimmer)
+    {0, 0.0f, 0, nullptr},  // folded code (octave + plate + spring)
+    {0, 0.0f, 0, nullptr},  // folded code (reverb type + room + hall)
     {0, 0.0f, 0, nullptr},
     {RESONA_PARAM_TOGGLE, 0.0f, 0, nullptr},
 };
