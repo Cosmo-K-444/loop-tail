@@ -520,7 +520,9 @@ static void draw_screen(AppState &s)
     }
     if (!s.dsp_ready) {
         ui->rect(ui->ctx, 8, 158, 304, 12, COL_RED);
-        ui->text(ui->ctx, 14, 160, 1u, COL_INK, "INSTALL LOOP+TAIL DSP 0.1.0");
+        char warn[48];
+        s.p->format(warn, sizeof(warn), "DSP NOT RUNNING - ERROR %d", s.dsp_error);
+        ui->text(ui->ctx, 14, 160, 1u, COL_INK, warn);
     } else if (s.page == 3) {
         text_c(ui, 160, 162, 1, COL_MUTED, "SEL pick - CUST load - long save");
     } else {
