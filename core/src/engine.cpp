@@ -1,26 +1,27 @@
 #include "../include/loop_tail/engine.h"
 
-#include <algorithm>
-#include <cmath>
-#include <cstring>
+#include <math.h>
+#include <string.h>
 
 namespace loop_tail {
 namespace {
 
-float clampf(float v, float lo, float hi) { return std::min(hi, std::max(lo, v)); }
+template <typename T> T ltMin(T a, T b) { return a < b ? a : b; }
+template <typename T> T ltMax(T a, T b) { return a > b ? a : b; }
+float clampf(float v, float lo, float hi) { return ltMin(hi, ltMax(lo, v)); }
 
-float dbToGain(float db) { return std::pow(10.0f, db / 20.0f); }
+float dbToGain(float db) { return powf(10.0f, db / 20.0f); }
 
-std::int16_t toPool(float v) {
-    return static_cast<std::int16_t>(clampf(v, -1.0f, 1.0f) * 32767.0f);
+int16_t toPool(float v) {
+    return static_cast<int16_t>(clampf(v, -1.0f, 1.0f) * 32767.0f);
 }
-float fromPool(std::int16_t v) { return static_cast<float>(v) / 32767.0f; }
+float fromPool(int16_t v) { return static_cast<float>(v) / 32767.0f; }
 
 // Feedback gain so a recirculating line decays about 60 dB in tailSeconds,
 // given one recirculation every periodSeconds.
 float decayGain(float periodSeconds, float tailSeconds) {
     if (tailSeconds <= 0.001f) return 0.0f;
-    float g = std::pow(10.0f, -3.0f * periodSeconds / tailSeconds);
+    float g = powf(10.0f, -3.0f * periodSeconds / tailSeconds);
     return clampf(g, 0.0f, 0.98f);
 }
 
@@ -38,25 +39,25 @@ TailRange reverbTailRange(ReverbType type) {
     return {0.0f, 4000.0f, 1000.0f};
 }
 
-bool Engine::init(float sampleRate, std::int16_t* pool, float poolSeconds) {
+bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds) {
     if (sampleRate < 8000.0f || pool == nullptr || poolSeconds < 0.5f) return false;
     sampleRate_ = sampleRate;
     pool_ = pool;
-    poolSamples_ = static_cast<std::size_t>(poolSeconds * sampleRate);
-    std::memset(pool_, 0, poolSamples_ * sizeof(std::int16_t));
+    poolSamples_ = static_cast<size_t>(poolSeconds * sampleRate);
+    memset(pool_, 0, poolSamples_ * sizeof(int16_t));
     regionCount_ = 1;
     regions_[0] = {0, poolSamples_, false};
     for (auto& layer : layers_) layer = Layer{};
     envelope_ = 0.0f;
     armed_ = true;
     preWrite_ = 0;
-    std::memset(preBuffer_, 0, sizeof(preBuffer_));
+    memset(preBuffer_, 0, sizeof(preBuffer_));
     sampleClock_ = 0;
 
-    delayCapacity_ = std::min(kDelayMaxSamples,
+    delayCapacity_ = ltMin(kDelayMaxSamples,
                                static_cast<int>(sampleRate_ * 1.05f));
     delayLine_ = delayStorage_;
-    std::memset(delayStorage_, 0, sizeof(delayStorage_));
+    memset(delayStorage_, 0, sizeof(delayStorage_));
     delayWrite_ = 0;
     delayReadPos_ = 0.0f;
     delayFilterState_ = 0.0f;
@@ -64,8 +65,8 @@ bool Engine::init(float sampleRate, std::int16_t* pool, float poolSeconds) {
     pitchRatio_ = 1.0f;
     wobblePhase_ = 0.0f;
 
-    std::memset(reverbStorage_, 0, sizeof(reverbStorage_));
-    std::memset(shimmerBuf_, 0, sizeof(shimmerBuf_));
+    memset(reverbStorage_, 0, sizeof(reverbStorage_));
+    memset(shimmerBuf_, 0, sizeof(shimmerBuf_));
     shimmerWrite_ = 0;
     shimmerRead_ = 0.0f;
     shimmerState_ = 0.0f;
@@ -78,7 +79,7 @@ bool Engine::init(float sampleRate, std::int16_t* pool, float poolSeconds) {
 void Engine::setParams(const Params& p) {
     Params q = p;
     q.recordTimeSeconds = clampf(q.recordTimeSeconds, 0.5f, 8.0f);
-    q.loopCount = std::min(16, std::max(1, q.loopCount));
+    q.loopCount = ltMin(16, ltMax(1, q.loopCount));
     q.thresholdDb = clampf(q.thresholdDb, -60.0f, -6.0f);
     q.loopLevelPercent = clampf(q.loopLevelPercent, 0.0f, 100.0f);
     q.delayTimeMs = clampf(q.delayTimeMs, 20.0f, 1000.0f);
@@ -99,11 +100,11 @@ int Engine::activeLayers() const {
 int Engine::maxLayers() const {
     float poolSeconds = static_cast<float>(poolSamples_) / sampleRate_;
     int n = static_cast<int>(poolSeconds / params_.recordTimeSeconds);
-    return std::min(kMaxLayers, std::max(1, n));
+    return ltMin(kMaxLayers, ltMax(1, n));
 }
 
-bool Engine::allocRegion(std::size_t samples, std::size_t& offset,
-                         std::size_t& capacity) {
+bool Engine::allocRegion(size_t samples, size_t& offset,
+                         size_t& capacity) {
     for (int i = 0; i < regionCount_; ++i) {
         if (!regions_[i].used && regions_[i].size >= samples) {
             offset = regions_[i].offset;
@@ -125,7 +126,7 @@ bool Engine::allocRegion(std::size_t samples, std::size_t& offset,
     return false;
 }
 
-void Engine::freeRegion(std::size_t offset) {
+void Engine::freeRegion(size_t offset) {
     for (int i = 0; i < regionCount_; ++i) {
         if (regions_[i].used && regions_[i].offset == offset) {
             regions_[i].used = false;
@@ -148,9 +149,9 @@ void Engine::freeRegion(std::size_t offset) {
 }
 
 void Engine::startLayer() {
-    std::size_t want = static_cast<std::size_t>(
+    size_t want = static_cast<size_t>(
         params_.recordTimeSeconds * sampleRate_);
-    std::size_t offset = 0, capacity = 0;
+    size_t offset = 0, capacity = 0;
     if (!allocRegion(want, offset, capacity)) {
         // Pool full: oldest cycle fades out early to make room.
         Layer* oldest = nullptr;
@@ -173,14 +174,14 @@ void Engine::startLayer() {
             layer.capacity = capacity;
             layer.bornAt = sampleClock_;
             // Seed with the rolling pre-buffer so the attack is whole.
-            int pre = std::min<int>(kPreBufferSamples,
+            int pre = ltMin<int>(kPreBufferSamples,
                                     static_cast<int>(sampleRate_ * 0.05f));
-            pre = std::min(pre, static_cast<int>(capacity));
+            pre = ltMin(pre, static_cast<int>(capacity));
             for (int i = 0; i < pre; ++i) {
                 int idx = (preWrite_ - pre + i) & (kPreBufferSamples - 1);
                 pool_[offset + i] = toPool(preBuffer_[idx]);
             }
-            layer.length = static_cast<std::size_t>(pre);
+            layer.length = static_cast<size_t>(pre);
             layer.pos = layer.length;
             return;
         }
@@ -210,20 +211,20 @@ void Engine::retuneReverb() {
         case ReverbType::Shimmer: scale = 1.3f;  break;
     }
     float rateScale = sampleRate_ / 44100.0f;
-    std::size_t at = 0;
+    size_t at = 0;
     for (int i = 0; i < kCombs; ++i) {
-        int size = std::max(16, static_cast<int>(kCombBase[i] * scale * rateScale));
-        size = std::min(size, 8192);
+        int size = ltMax(16, static_cast<int>(kCombBase[i] * scale * rateScale));
+        size = ltMin(size, 8192);
         combs_[i] = {reverbStorage_ + at, size, 0, 0.0f};
-        at += static_cast<std::size_t>(size);
+        at += static_cast<size_t>(size);
     }
     for (int i = 0; i < kAllpasses; ++i) {
-        int size = std::max(8, static_cast<int>(kAllpassBase[i] * scale * rateScale));
-        size = std::min(size, 4096);
+        int size = ltMax(8, static_cast<int>(kAllpassBase[i] * scale * rateScale));
+        size = ltMin(size, 4096);
         allpasses_[i] = {reverbStorage_ + at, size, 0};
-        at += static_cast<std::size_t>(size);
+        at += static_cast<size_t>(size);
     }
-    std::memset(reverbStorage_, 0, sizeof(reverbStorage_));
+    memset(reverbStorage_, 0, sizeof(reverbStorage_));
     cloudRamp_ = 0.0f;
 }
 
@@ -235,12 +236,12 @@ float Engine::processDelay(float input) {
     if (params_.delayCharacter == DelayCharacter::Analog) {
         wobblePhase_ += 2.0f * 3.14159265f * 0.6f / sampleRate_;
         if (wobblePhase_ > 2.0f * 3.14159265f) wobblePhase_ -= 2.0f * 3.14159265f;
-        readPos += std::sin(wobblePhase_) * 0.0015f * sampleRate_;
+        readPos += sinf(wobblePhase_) * 0.0015f * sampleRate_;
     }
     while (readPos < 0.0f) readPos += static_cast<float>(delayCapacity_);
     int i0 = static_cast<int>(readPos) % delayCapacity_;
     int i1 = (i0 + 1) % delayCapacity_;
-    float frac = readPos - std::floor(readPos);
+    float frac = readPos - floorf(readPos);
     float delayed = delayLine_[i0] * (1.0f - frac) + delayLine_[i1] * frac;
 
     float tailSeconds = params_.delayTailMs * 0.001f;
@@ -261,14 +262,14 @@ float Engine::processDelay(float input) {
             // speed move together, one step further each repeat.
             float step = params_.pitchUp ? 1.0594631f : 0.9438743f;
             float period = delaySamples;
-            float phase = std::fmod(static_cast<float>(sampleClock_), period);
+            float phase = fmodf(static_cast<float>(sampleClock_), period);
             if (phase < 1.0f) pitchRatio_ = clampf(pitchRatio_ * step, 0.25f, 4.0f);
             delayReadPos_ += pitchRatio_;
             while (delayReadPos_ >= static_cast<float>(delayCapacity_))
                 delayReadPos_ -= static_cast<float>(delayCapacity_);
             int p0 = static_cast<int>(delayReadPos_) % delayCapacity_;
             int p1 = (p0 + 1) % delayCapacity_;
-            float pf = delayReadPos_ - std::floor(delayReadPos_);
+            float pf = delayReadPos_ - floorf(delayReadPos_);
             recirc = delayLine_[p0] * (1.0f - pf) + delayLine_[p1] * pf;
             break;
         }
@@ -308,7 +309,7 @@ float Engine::processReverb(float input) {
     float feed = input;
     if (params_.reverbType == ReverbType::Cloud) {
         // Slow diffuse attack: input ramps in over about half a second.
-        cloudRamp_ = std::min(1.0f, cloudRamp_ + 1.0f / (0.5f * sampleRate_));
+        cloudRamp_ = ltMin(1.0f, cloudRamp_ + 1.0f / (0.5f * sampleRate_));
         feed *= cloudRamp_;
     } else {
         cloudRamp_ = 0.0f;
@@ -321,7 +322,7 @@ float Engine::processReverb(float input) {
         while (shimmerRead_ >= 4096.0f) shimmerRead_ -= 4096.0f;
         int p0 = static_cast<int>(shimmerRead_) & 4095;
         int p1 = (p0 + 1) & 4095;
-        float pf = shimmerRead_ - std::floor(shimmerRead_);
+        float pf = shimmerRead_ - floorf(shimmerRead_);
         float up = shimmerBuf_[p0] * (1.0f - pf) + shimmerBuf_[p1] * pf;
         feed = clampf(feed + up * 0.15f, -1.5f, 1.5f);
     }
@@ -364,19 +365,19 @@ float Engine::processReverb(float input) {
 void Engine::process(const float* in, float* out, int n) {
     const float threshold = dbToGain(params_.thresholdDb);
     const float loopGain = params_.loopLevelPercent * 0.01f;
-    const float envAttack = 1.0f - std::exp(-1.0f / (0.001f * sampleRate_));
-    const float envRelease = 1.0f - std::exp(-1.0f / (0.050f * sampleRate_));
+    const float envAttack = 1.0f - expf(-1.0f / (0.001f * sampleRate_));
+    const float envRelease = 1.0f - expf(-1.0f / (0.050f * sampleRate_));
     const int autoGapSamples = static_cast<int>(0.150f * sampleRate_);
-    const std::size_t autoMinSamples =
-        static_cast<std::size_t>(0.2f * sampleRate_);
-    const float edgeFade = std::max(1.0f, 0.002f * sampleRate_);
+    const size_t autoMinSamples =
+        static_cast<size_t>(0.2f * sampleRate_);
+    const float edgeFade = ltMax(1.0f, 0.002f * sampleRate_);
 
     for (int i = 0; i < n; ++i) {
         float dry = in[i];
         preBuffer_[preWrite_] = dry;
         preWrite_ = (preWrite_ + 1) & (kPreBufferSamples - 1);
 
-        float level = std::fabs(dry);
+        float level = fabsf(dry);
         float coeff = level > envelope_ ? envAttack : envRelease;
         envelope_ += coeff * (level - envelope_);
         if (envelope_ < threshold * 0.5f) armed_ = true;
@@ -443,16 +444,16 @@ void Engine::process(const float* in, float* out, int n) {
                         ++layer.loopsDone >= params_.loopCount) {
                         float longestTailMs = 0.0f;
                         if (params_.delayOn)
-                            longestTailMs = std::max(longestTailMs, params_.delayTailMs);
+                            longestTailMs = ltMax(longestTailMs, params_.delayTailMs);
                         if (params_.reverbOn)
-                            longestTailMs = std::max(longestTailMs, params_.reverbTailMs);
+                            longestTailMs = ltMax(longestTailMs, params_.reverbTailMs);
                         if (longestTailMs > 0.0f) {
                             layer.state = 3;
                             layer.pos = 0;
-                            std::size_t tailSamples = static_cast<std::size_t>(
+                            size_t tailSamples = static_cast<size_t>(
                                 longestTailMs * 0.001f * sampleRate_);
                             layer.feedRemaining =
-                                std::min(layer.length, tailSamples);
+                                ltMin(layer.length, tailSamples);
                         } else {
                             freeRegion(layer.poolOffset);
                             layer.active = false;
@@ -461,13 +462,13 @@ void Engine::process(const float* in, float* out, int n) {
                             delayTailTotal_ =
                                 params_.delayTailMs * 0.001f * sampleRate_;
                             delayTailRemaining_ =
-                                std::max(delayTailRemaining_, delayTailTotal_);
+                                ltMax(delayTailRemaining_, delayTailTotal_);
                         }
                         if (params_.reverbOn && params_.reverbTailMs > 0.0f) {
                             reverbTailTotal_ =
                                 params_.reverbTailMs * 0.001f * sampleRate_;
                             reverbTailRemaining_ =
-                                std::max(reverbTailRemaining_, reverbTailTotal_);
+                                ltMax(reverbTailRemaining_, reverbTailTotal_);
                         }
                     }
                 }

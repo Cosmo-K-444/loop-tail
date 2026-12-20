@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
+#include <stddef.h>
+#include <stdint.h>
 
 namespace loop_tail {
 
@@ -42,7 +42,7 @@ public:
     // pool: caller-owned 16-bit buffer (compact storage: 16 seconds mono
     // is about 1.5 MB at 48 kHz); poolSeconds: its length in seconds at
     // sampleRate. Returns false if arguments are unusable.
-    bool init(float sampleRate, std::int16_t* pool, float poolSeconds);
+    bool init(float sampleRate, int16_t* pool, float poolSeconds);
 
     void setParams(const Params& params);
     const Params& params() const { return params_; }
@@ -57,28 +57,28 @@ private:
     struct Layer {
         bool active = false;
         int state = 0;  // 0 recording, 1 looping, 2 early fade, 3 tail feed
-        std::size_t poolOffset = 0;
-        std::size_t capacity = 0;   // samples reserved in pool
-        std::size_t length = 0;     // recorded samples
-        std::size_t pos = 0;        // record or playback position
+        size_t poolOffset = 0;
+        size_t capacity = 0;   // samples reserved in pool
+        size_t length = 0;     // recorded samples
+        size_t pos = 0;        // record or playback position
         int loopsDone = 0;
         float fadeGain = 1.0f;
         float fadeStep = 0.0f;
-        std::uint64_t bornAt = 0;
+        uint64_t bornAt = 0;
         int quietSamples = 0;       // auto mode gap tracking
-        std::size_t feedRemaining = 0;  // tail feed samples left
+        size_t feedRemaining = 0;  // tail feed samples left
     };
 
-    struct Region { std::size_t offset; std::size_t size; bool used; };
+    struct Region { size_t offset; size_t size; bool used; };
 
     float sampleRate_ = 48000.0f;
     Params params_{};
-    std::int16_t* pool_ = nullptr;
-    std::size_t poolSamples_ = 0;
+    int16_t* pool_ = nullptr;
+    size_t poolSamples_ = 0;
     Region regions_[kMaxLayers * 2]{};
     int regionCount_ = 0;
     Layer layers_[kMaxLayers]{};
-    std::uint64_t sampleClock_ = 0;
+    uint64_t sampleClock_ = 0;
 
     // Detector
     float envelope_ = 0.0f;
@@ -116,8 +116,8 @@ private:
     int shimmerWrite_ = 0;
     float cloudRamp_ = 0.0f;
 
-    bool allocRegion(std::size_t samples, std::size_t& offset, std::size_t& capacity);
-    void freeRegion(std::size_t offset);
+    bool allocRegion(size_t samples, size_t& offset, size_t& capacity);
+    void freeRegion(size_t offset);
     void startLayer();
     void finishRecording(Layer& layer);
     float processDelay(float input);
