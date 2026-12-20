@@ -35,9 +35,9 @@ TailRange reverbTailRange(ReverbType type);
 // Loop+Tail engine. Mono. No allocation after init: the caller owns the
 // recording pool buffer (16 seconds in the design) and the engine carves
 // layer recordings out of it.
-// Optional caller-owned workspace for the delay line, reverb network
-// and shimmer buffer. Platforms with external memory pass buffers here
-// so module state stays small; null fields use internal storage.
+// Caller-owned workspace for the delay line, reverb network and
+// shimmer buffer, so engine state stays small on every platform.
+// Required sizes: delay 48000, reverb 24576, shimmer 4096 floats.
 struct Workspace {
     float* delay = nullptr;
     int delaySamples = 0;
@@ -55,7 +55,7 @@ public:
     // is about 1.5 MB at 48 kHz); poolSeconds: its length in seconds at
     // sampleRate. Returns false if arguments are unusable.
     bool init(float sampleRate, int16_t* pool, float poolSeconds,
-              const Workspace& workspace = Workspace{});
+              const Workspace& workspace);
 
     void setParams(const Params& params);
     const Params& params() const { return params_; }
@@ -111,7 +111,6 @@ private:
     float delayTailTotal_ = 1.0f;
     float pitchRatio_ = 1.0f;
     float wobblePhase_ = 0.0f;
-    float delayStorage_[48000]{};
 
     // Shared reverb: Freeverb-style comb/allpass network, retuned per type.
     static constexpr int kCombs = 8;
@@ -120,14 +119,12 @@ private:
     struct Allpass { float* buf; int size; int pos; };
     Comb combs_[kCombs]{};
     Allpass allpasses_[kAllpasses]{};
-    float reverbStorage_[24576]{};
     float* reverbLine_ = nullptr;
     int reverbCapacity_ = 0;
     float reverbTailRemaining_ = 0.0f;
     float reverbTailTotal_ = 1.0f;
     float shimmerState_ = 0.0f;
     float shimmerRead_ = 0.0f;
-    float shimmerBuf_[4096]{};
     float* shimmerLine_ = nullptr;
     int shimmerCapacity_ = 4096;
     int shimmerWrite_ = 0;

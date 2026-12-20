@@ -90,11 +90,9 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds,
 
     delayCapacity_ = ltMin(kDelayMaxSamples,
                                static_cast<int>(sampleRate_ * 1.05f));
-    if (workspace.delay != nullptr && workspace.delaySamples >= delayCapacity_) {
-        delayLine_ = workspace.delay;
-    } else {
-        delayLine_ = delayStorage_;
-    }
+    if (workspace.delay == nullptr || workspace.delaySamples < delayCapacity_)
+        return false;
+    delayLine_ = workspace.delay;
     ltClear(delayLine_, (size_t)delayCapacity_ * sizeof(float));
     delayWrite_ = 0;
     delayReadPos_ = 0.0f;
@@ -103,20 +101,14 @@ bool Engine::init(float sampleRate, int16_t* pool, float poolSeconds,
     pitchRatio_ = 1.0f;
     wobblePhase_ = 0.0f;
 
-    if (workspace.reverb != nullptr && workspace.reverbSamples >= 24576) {
-        reverbLine_ = workspace.reverb;
-        reverbCapacity_ = workspace.reverbSamples;
-    } else {
-        reverbLine_ = reverbStorage_;
-        reverbCapacity_ = 24576;
-    }
-    if (workspace.shimmer != nullptr && workspace.shimmerSamples >= 4096) {
-        shimmerLine_ = workspace.shimmer;
-        shimmerCapacity_ = 4096;
-    } else {
-        shimmerLine_ = shimmerBuf_;
-        shimmerCapacity_ = 4096;
-    }
+    if (workspace.reverb == nullptr || workspace.reverbSamples < 24576)
+        return false;
+    reverbLine_ = workspace.reverb;
+    reverbCapacity_ = workspace.reverbSamples;
+    if (workspace.shimmer == nullptr || workspace.shimmerSamples < 4096)
+        return false;
+    shimmerLine_ = workspace.shimmer;
+    shimmerCapacity_ = 4096;
     ltClear(reverbLine_, (size_t)reverbCapacity_ * sizeof(float));
     ltClear(shimmerLine_, (size_t)shimmerCapacity_ * sizeof(float));
     shimmerWrite_ = 0;

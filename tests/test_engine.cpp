@@ -18,9 +18,16 @@ static const float kRate = 48000.0f;
 
 struct Rig {
     std::vector<int16_t> pool;
+    std::vector<float> delayWs{std::vector<float>(48000)};
+    std::vector<float> reverbWs{std::vector<float>(24576)};
+    std::vector<float> shimmerWs{std::vector<float>(4096)};
     Engine engine;
     Rig(float poolSeconds = 16.0f) : pool((size_t)(poolSeconds * kRate)) {
-        engine.init(kRate, pool.data(), poolSeconds);
+        Workspace ws;
+        ws.delay = delayWs.data(); ws.delaySamples = 48000;
+        ws.reverb = reverbWs.data(); ws.reverbSamples = 24576;
+        ws.shimmer = shimmerWs.data(); ws.shimmerSamples = 4096;
+        engine.init(kRate, pool.data(), poolSeconds, ws);
     }
     // Feed seconds of audio; burst=true adds a loud sine at the start.
     std::vector<float> run(float seconds, bool burst = false,
