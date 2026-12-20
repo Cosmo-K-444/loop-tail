@@ -28,6 +28,10 @@ static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
 static constexpr uint16_t kStoreVersion = 1u;
 static constexpr const char *kPackId = "org.looptail.resona";
 static constexpr const char *kPackVersion = "0.1.0";
+// Pinned full-package CRC: the Box may hold more than one stored copy
+// of the module (preset imports), and an unpinned lookup then fails
+// with ERR_PACK_AMBIGUOUS (-13). Update when the module is rebuilt.
+static constexpr uint32_t kPackCrc = 855094597u;
 static constexpr uint32_t kPresetCount = 8u;
 
 enum Param : uint32_t {
@@ -282,7 +286,11 @@ static void connect_dsp(AppState &s)
     }
     s.dsp_ready = false;
     s.fx.clear_error();
-    s.handle = s.fx.pack(kPackId, kPackVersion);
+    s.handle = s.fx.pack(kPackId, kPackVersion, kPackCrc);
+    if (!s.handle) {
+        s.fx.clear_error();
+        s.handle = s.fx.pack(kPackId, kPackVersion);
+    }
     if (!s.handle && (s.fx.error() == RESONA_ERR_PACK_ID ||
                       s.fx.error() == RESONA_ERR_PACK_VERSION)) {
         s.fx.clear_error();
