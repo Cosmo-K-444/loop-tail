@@ -2,9 +2,10 @@
 
 Status:
 
-- Design complete. All 14 walkthrough decisions locked, 20 Dec 2026.
+- Design complete. All 15 walkthrough decisions locked, 20 Dec 2026.
 - Design only. Nothing is built. Building starts only on an explicit go-ahead for that exact build.
 - A simpler looper plus delay plus reverb pedal on the LIVTRA Resona Box.
+- Resona version is a sound module only, inside the factory app. A Box App is a future expansion.
 - Separate from GoodMood. GoodMood stays paused and untouched.
 - Name: **Loop+Tail**.
 
@@ -30,7 +31,7 @@ Status:
 
 ## Controls
 
-Thirteen control items across four screen pages. Status line on every page: layers active now, current maximum layers. SELECTOR click turns the page, SELECTOR turn picks a control, CUSTOMIZE turn changes it.
+Twelve control items across three screen pages. Status line on every page: layers active now, current maximum layers. SELECTOR click turns the page, SELECTOR turn picks a control, CUSTOMIZE turn changes it.
 
 LOOP page:
 
@@ -73,27 +74,32 @@ REVERB page:
     - Switching type keeps the ms value where the new range allows, clamped where it does not.
 12. REVERB toggle — on/off, settings remembered.
 
-PRESET page:
+Presets:
 
-13. PRESETS — 8 slots, save and load.
-    - A preset stores all thirteen control items as one snapshot.
-    - Stored in the App's own data area. Never touches Resona's 50 preset slots.
-    - Load applies at once. Running layers finish their gesture; new layers use loaded settings.
-    - MIDI program change loads presets.
+- No internal preset slots in the module-only version. A module has no storage of its own.
+- Presets are Box presets: Resona's 50 preset slots can each hold the module with different settings.
+- MIDI program change switches Box presets.
+- Internal presets, 8 slots with save and load, arrive with the future Box App expansion.
 
 Naming rule: delay, not echo, everywhere.
 
-## UI and engine
+## Module only, Box App later
 
-UI (Box App):
+First version is a sound module only, running inside the factory app:
 
-- Owns the screen, the two encoders and MIDI.
-- Receives settings from the knobs and from a controller.
-- Passes settings to the engine.
-- Shows controls, layers active now, and current maximum layers.
-- Stores presets and remembered settings.
+- The module draws its own screen pages and reads the two encoders.
+- Fixed MIDI control numbers reach the module through the platform mapping.
+- Install is one step: import the module as a preset. No custom app, no reboot into one.
+- Settings live in whichever Box preset holds the module.
+- Modules never see raw MIDI. Anything needing the actual MIDI messages waits for the Box App.
 
-Engine (sound module):
+Future expansion, Box App:
+
+- Internal presets, 8 slots, save and load, stored in the App's own data area.
+- Raw MIDI access.
+- Remembered settings beyond the Box preset.
+
+Engine (the module itself):
 
 - Processes all incoming layers and produces the final output.
 - Aggregation, to reduce memory and CPU:
@@ -103,13 +109,13 @@ Engine (sound module):
   - A layer's recording space returns to the pool the moment its tail starts. The tail continues inside the shared delay and reverb.
   - Loop playback only reads a recording back and applies its fade. Cheap per layer.
   - Honest limit: layers still looping keep separate recordings, because each must finish and fade at its own time.
-- Reports layer state back to the UI.
+- Shows layer state on its own screen pages.
 
 ## MIDI
 
 - Fixed control numbers for every control, published in the design at build time.
 - No MIDI learn in the first version.
-- Program change loads presets.
+- Program change switches Box presets.
 
 ## Memory, measured on the Box
 
@@ -131,6 +137,7 @@ Reported by the Box during the GoodMood install, 14 Dec 2026:
 4. No overdub into a running loop. New notes always start new layers.
 5. Mono, one Box only. No stereo, no second Box.
 6. No MIDI learn. Fixed numbers only.
+7. No Box App in the first version. Module only; Box App is a future expansion.
 
 ## Reference figures checked
 
@@ -166,7 +173,8 @@ Typical reverb decay, checked 20 Dec 2026:
 12. MIDI — fixed numbers, no learn first version. LOCKED.
 13. Memory pool — 16 seconds total, mono. LOCKED.
 14. Exclusions — as listed above. LOCKED.
-    - Added: preset save and load, 8 slots, own page, own storage. LOCKED.
+    - Added: preset save and load, 8 slots, own page, own storage. LOCKED, then moved to the future Box App expansion by decision 15.
+15. Resona form — sound module only inside the factory app; Box App is a future expansion. Presets are Box presets until then. LOCKED.
 
 ## Next step
 

@@ -4,7 +4,7 @@ Adopted 20 December 2026. One repository, one shared engine, one release version
 
 ## Platforms
 
-1. **LIVTRA Resona Box.** Route proven: a sound module plus a Box App, mono 48 kHz. The design was shaped for this platform first.
+1. **LIVTRA Resona Box.** Route proven: a sound module inside the factory app, mono 48 kHz. Module only for the first version; a Box App is a future expansion. The design was shaped for this platform first.
 2. **Akai MPC standalone.** Official route: the inMusic MPC Plugin SDK (MIT licence) builds effect plugins for standalone MPCs. Effects also run on the MPC Sample as Knob FX, with six knob parameters.
 3. **VST3, Windows and Mac.** JUCE wrapper around the shared core.
 4. **Valeton GP-50.** Research item. The GP-50 is an enhanced GP-5: 44.1 kHz, stereo output, TRS MIDI in and thru, dual footswitch. No open firmware or plugin route is known yet. Code starts only if a route is proven. The item stays named here until then; it is not silently dropped and no date is promised.
@@ -12,7 +12,7 @@ Adopted 20 December 2026. One repository, one shared engine, one release version
 ## Repository structure
 
 - `core/` — the Loop+Tail engine in plain C++17 with no platform code: layers, recording pool, delay characters, six reverb types, presets, parameter definitions. Mono inside; the platform sets the sample rate. Written once, used by every platform.
-- `platforms/resona/` — sound module plus Box App wrapping the core.
+- `platforms/resona/` — sound module wrapping the core. Box App wrapper joins it as a future expansion.
 - `platforms/mpc/` — MPC Plugin SDK wrapper, including the six-parameter Knob FX mapping for MPC Sample.
 - `platforms/vst3/` — JUCE wrapper, Windows and Mac.
 - `platforms/gp50/` — research notes first; code only if a route opens.
