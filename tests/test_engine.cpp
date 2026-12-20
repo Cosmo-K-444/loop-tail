@@ -1,0 +1,174 @@
+#include "loop_tail/engine.h"
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+using namespace loop_tail;
+
+static int failures = 0;
+#define CHECK(cond, name)                                       \
+    do {                                                        \
+        if (cond) { std::printf("PASS %s\n", name); }           \
+        else { std::printf("FAIL %s\n", name); ++failures; }    \
+    } while (0)
+
+static const float kRate = 48000.0f;
+
+struct Rig {
+    std::vector<float> pool;
+    Engine engine;
+    Rig(float poolSeconds = 16.0f) : pool((size_t)(poolSeconds * kRate)) {
+        engine.init(kRate, pool.data(), poolSeconds);
+    }
+    // Feed seconds of audio; burst=true adds a loud sine at the start.
+    std::vector<float> run(float seconds, bool burst = false,
+                           float burstSeconds = 0.3f, float freq = 440.0f) {
+        int n = (int)(seconds * kRate);
+        std::vector<float> in(n, 0.0f), out(n, 0.0f);
+        if (burst) {
+            int b = (int)(burstSeconds * kRate);
+            for (int i = 0; i < b && i < n; ++i)
+                in[i] = 0.8f * std::sin(2.0f * 3.14159265f * freq * i / kRate);
+        }
+        engine.process(in.data(), out.data(), n);
+        return out;
+    }
+};
+
+static float energy(const std::vector<float>& v, float fromSec, float toSec) {
+    int a = (int)(fromSec * kRate), b = (int)(toSec * kRate);
+    double sum = 0;
+    for (int i = a; i < b && i < (int)v.size(); ++i) sum += (double)v[i] * v[i];
+    return (float)std::sqrt(sum / std::max(1, b - a));
+}
+
+int main() {
+    // Defaults match the design document.
+    {
+        Params p;
+        CHECK(p.recordTimeSeconds == 2.0f && p.loopCount == 4 &&
+              p.thresholdDb == -36.0f && p.loopLevelPercent == 80.0f &&
+              p.delayTimeMs == 50.0f && p.delayTailMs == 200.0f &&
+              p.reverbType == ReverbType::Hall && p.reverbTailMs == 1000.0f,
+              "design defaults");
+        CHECK(reverbTailRange(ReverbType::Cloud).maxMs == 10000.0f &&
+              reverbTailRange(ReverbType::Room).defaultMs == 800.0f,
+              "reverb tail ranges");
+    }
+
+    // Dynamic layer count from record time.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 1.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.maxLayers() == 16, "max layers at 1s record");
+        p.recordTimeSeconds = 2.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.maxLayers() == 8, "max layers at 2s record");
+        p.recordTimeSeconds = 8.0f; rig.engine.setParams(p);
+        CHECK(rig.engine.maxLayers() == 2, "max layers at 8s record");
+    }
+
+    // One gesture: record 1s, loop twice, tails, then silence.
+    {
+        Rig rig;
+        Params p;
+        p.recordTimeSeconds = 1.0f;
+        p.loopCount = 2;
+        p.delayTailMs = 200.0f;
+        p.reverbTailMs = 1000.0f;
+        rig.engine.setParams(p);
+        auto out = rig.run(6.0f, true, 0.3f);
+        CHECK(energy(out, 1.05f, 1.25f) > 0.05f, "first loop audible");
+        CHECK(energy(out, 2.05f, 2.25f) > 0.05f, "second loop audible");
+        CHECK(energy(out, 3.1f, 3.6f) > 0.001f, "tail audible after loops");
+        CHECK(energy(out, 5.0f, 5.9f) < 0.0005f, "silence after tail");
+        CHECK(rig.engine.activeLayers() == 0, "layer finished by itself");
+    }
+
+    // Equal loop level: loop 1 and loop 2 similar energy.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 1.0f; p.loopCount = 3;
+        p.delayOn = false; p.reverbOn = false;
+        rig.engine.setParams(p);
+        auto out = rig.run(5.0f, true, 0.3f);
+        float e1 = energy(out, 1.05f, 1.25f);
+        float e2 = energy(out, 2.05f, 2.25f);
+        float e3 = energy(out, 3.05f, 3.25f);
+        CHECK(e1 > 0.05f && std::fabs(e1 - e2) < 0.3f * e1 &&
+              std::fabs(e1 - e3) < 0.3f * e1, "loops at equal level");
+        CHECK(energy(out, 4.2f, 4.9f) < 0.0005f, "no tail when both off");
+    }
+
+    // Below threshold: nothing starts. Dry passes through.
+    {
+        Rig rig;
+        auto out = rig.run(1.0f, true, 0.3f);
+        (void)out;
+        Rig rig2;
+        Params p; p.thresholdDb = -6.0f; rig2.engine.setParams(p);
+        std::vector<float> in(48000, 0.01f), out2(48000, 0.0f);
+        rig2.engine.process(in.data(), out2.data(), 48000);
+        CHECK(rig2.engine.activeLayers() == 0, "quiet input does not trigger");
+        CHECK(std::fabs(out2[1000] - 0.01f) < 0.001f, "dry passes through");
+    }
+
+    // Layering: second note starts a second gesture over the first.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 1.0f; p.loopCount = 4;
+        rig.engine.setParams(p);
+        rig.run(0.5f, true, 0.3f, 440.0f);
+        rig.run(1.0f, false);
+        rig.run(0.5f, true, 0.3f, 660.0f);
+        CHECK(rig.engine.activeLayers() >= 2, "notes layer over each other");
+    }
+
+    // Auto record mode stops after the phrase.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 4.0f; p.recordMode = RecordMode::Auto;
+        p.loopCount = 2; p.delayOn = false; p.reverbOn = false;
+        rig.engine.setParams(p);
+        auto out = rig.run(4.0f, true, 0.3f);
+        // Phrase 0.3s + gap: loops should start well before 4s cap.
+        CHECK(energy(out, 1.0f, 1.4f) > 0.01f, "auto mode loops early");
+    }
+
+    // Every delay character and reverb type runs finite and bounded.
+    {
+        bool ok = true;
+        for (int c = 0; c < 4; ++c) {
+            for (int t = 0; t < 6; ++t) {
+                Rig rig;
+                Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 1;
+                p.delayCharacter = (DelayCharacter)c;
+                p.reverbType = (ReverbType)t;
+                p.reverbTailMs = reverbTailRange((ReverbType)t).defaultMs;
+                rig.engine.setParams(p);
+                auto out = rig.run(4.0f, true, 0.3f);
+                for (float v : out)
+                    if (!std::isfinite(v) || std::fabs(v) > 4.0f) ok = false;
+            }
+        }
+        CHECK(ok, "all delay characters and reverb types bounded");
+    }
+
+    // Pool full: oldest fades, new notes still accepted.
+    {
+        Rig rig(2.0f);
+        Params p; p.recordTimeSeconds = 1.0f; p.loopCount = 16;
+        rig.engine.setParams(p);
+        rig.run(0.4f, true, 0.3f, 440.0f);
+        rig.run(0.8f, false);
+        rig.run(0.4f, true, 0.3f, 550.0f);
+        rig.run(0.8f, false);
+        rig.run(0.4f, true, 0.3f, 660.0f);
+        rig.run(0.5f, false);
+        CHECK(rig.engine.activeLayers() >= 1, "pool full keeps playing");
+    }
+
+    std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",
+                failures);
+    return failures ? 1 : 0;
+}

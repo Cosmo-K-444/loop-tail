@@ -3,7 +3,7 @@
 Status:
 
 - Design complete. All 15 walkthrough decisions locked, 20 Dec 2026.
-- Design only. Nothing is built. Building starts only on an explicit go-ahead for that exact build.
+- Core engine built and host-tested. Platform wrappers not yet built. Each build starts only on an explicit go-ahead for that exact build.
 - A simpler looper plus delay plus reverb pedal on the LIVTRA Resona Box.
 - Resona version is a sound module only, inside the factory app. A Box App is a future expansion.
 - Name: **Loop+Tail**.
@@ -104,7 +104,7 @@ Engine (the module itself):
   - One shared memory pool for all recordings: 16 seconds in total, mono, compact storage. Memory never grows with layer count.
   - Dynamic layer count: maximum layers calculated from RECORD TIME. At 1 s, up to 16 layers; 2 s default, up to 8; 4 s, up to 4; 8 s, up to 2.
   - One shared delay and one shared reverb for all tails. Tail processing cost is fixed, however many layers end together. Only one reverb type and one delay character run at a time.
-  - A layer's recording space returns to the pool the moment its tail starts. The tail continues inside the shared delay and reverb.
+  - When the loops end, the recording plays once more into the shared delay and reverb only, while their tails fade. Its pool space returns when that feed ends.
   - Loop playback only reads a recording back and applies its fade. Cheap per layer.
   - Honest limit: layers still looping keep separate recordings, because each must finish and fade at its own time.
 - Shows layer state on its own screen pages.
