@@ -1,0 +1,650 @@
+// app.cpp: Loop+Tail Box App v0.1 (org.looptail.resona-box).
+//
+// Companion Box App for the Loop+Tail Sound Module
+// (org.looptail.resona). Four pages:
+//   page 0 LOOP:   REC TIME, REC MODE, LOOP COUNT / THRESHOLD, LOOP LEVEL
+//   page 1 DELAY:  DELAY TIME, DELAY TAIL, DELAY / DELAY CHAR
+//   page 2 REVERB: REVERB TYPE, REVERB TAIL, REVERB
+//   page 3 PRESET: 8 internal preset slots, save and load
+// SELECTOR turn: move selection (pages follow); on PRESET, pick a slot
+//          click: next page
+// CUSTOMIZE turn: change value; click: default / toggle flip;
+//          on PRESET, click loads the slot, long saves into it
+//
+// The App drives the installed module through the effects graph and is
+// the single writer while it owns audio. Raw MIDI arrives here:
+// fixed CC map CC20..CC31 in parameter order, program change 0..7
+// loads internal presets. Settings and presets persist in app_store.
+#include <resona/effects.hpp>
+#include <resona/libc.h>
+#include <resona/math.h>
+#include <resona/platform.h>
+#include <resona/rgb.h>
+#include <resona/ui.h>
+
+namespace {
+
+static constexpr uint32_t kStoreMagic = 0x4C543031u;  // 'LT01'
+static constexpr uint16_t kStoreVersion = 1u;
+static constexpr const char *kPackId = "org.looptail.resona";
+static constexpr const char *kPackVersion = "0.1.0";
+static constexpr uint32_t kPresetCount = 8u;
+
+enum Param : uint32_t {
+    P_RECORD_TIME = 0,
+    P_RECORD_MODE,
+    P_LOOP_COUNT,
+    P_THRESHOLD,
+    P_LOOP_LEVEL,
+    P_DELAY_TIME,
+    P_DELAY_TAIL,
+    P_DELAY_ON,
+    P_DELAY_CHAR,
+    P_REVERB_TYPE,
+    P_REVERB_TAIL,
+    P_REVERB_ON,
+    P_COUNT,
+};
+
+static constexpr float kDef[P_COUNT] = {2.0f, 0.0f, 4.0f, -36.0f, 80.0f, 50.0f,
+                                        200.0f, 1.0f, 0.0f, 1.0f, 1000.0f, 1.0f};
+static constexpr float kMin[P_COUNT] = {0.5f, 0.0f, 1.0f, -60.0f, 0.0f, 20.0f,
+                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static constexpr float kMax[P_COUNT] = {8.0f, 1.0f, 16.0f, -6.0f, 100.0f, 1000.0f,
+                                        3000.0f, 1.0f, 4.0f, 5.0f, 10000.0f, 1.0f};
+static const char *const kNames[P_COUNT] = {
+    "REC TIME", "REC MODE", "LOOP COUNT", "THRESHOLD", "LOOP LEVEL",
+    "DELAY TIME", "DELAY TAIL", "DELAY", "DELAY CHAR",
+    "REVERB TYPE", "REVERB TAIL", "REVERB",
+};
+static const char *const kUnits[P_COUNT] = {
+    "s", "", "", "dB", "%", "ms", "ms", "", "", "", "ms", "",
+};
+static const char *const kModeChoices[2] = {"FIXED", "AUTO"};
+static const char *const kCharChoices[5] = {"TAPE", "CLEAN", "ANALOG", "PITCH+", "PITCH-"};
+static const char *const kTypeChoices[6] = {"ROOM", "HALL", "PLATE", "SPRING", "CLOUD", "SHIMMER"};
+
+struct Cell {
+    uint8_t param;
+    uint8_t page;
+    uint8_t row;
+    uint8_t col;
+};
+static constexpr Cell kCells[P_COUNT] = {
+    {P_RECORD_TIME, 0, 0, 0}, {P_RECORD_MODE, 0, 0, 1}, {P_LOOP_COUNT, 0, 0, 2},
+    {P_THRESHOLD, 0, 1, 0},   {P_LOOP_LEVEL, 0, 1, 1},
+    {P_DELAY_TIME, 1, 0, 0},  {P_DELAY_TAIL, 1, 0, 1},  {P_DELAY_ON, 1, 0, 2},
+    {P_DELAY_CHAR, 1, 1, 0},
+    {P_REVERB_TYPE, 2, 0, 0}, {P_REVERB_TAIL, 2, 0, 1}, {P_REVERB_ON, 2, 0, 2},
+};
+static constexpr int32_t kRowY[2] = {52, 114};
+static constexpr uint8_t kFirstParam[3] = {P_RECORD_TIME, P_DELAY_TIME, P_REVERB_TYPE};
+
+static uint8_t row_count(uint8_t page, uint8_t row)
+{
+    if (page == 0) return row == 0 ? 3 : 2;
+    if (page == 1) return row == 0 ? 3 : 1;
+    return row == 0 ? 3 : 0;
+}
+
+static int32_t cell_x(uint8_t page, uint8_t row, uint8_t col)
+{
+    const int32_t n = row_count(page, row);
+    return 160 - 40 * (n - 1) + 80 * (int32_t)col;
+}
+
+static uint8_t page_of(uint32_t param)
+{
+    return param <= P_LOOP_LEVEL ? 0u : param <= P_DELAY_CHAR ? 1u : 2u;
+}
+
+static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
+static constexpr uint16_t COL_INK = RESONA_RGB(232, 227, 211);
+static constexpr uint16_t COL_MUTED = RESONA_RGB(116, 111, 103);
+static constexpr uint16_t COL_GRID = RESONA_RGB(64, 62, 58);
+static constexpr uint16_t COL_CYAN = RESONA_RGB(39, 206, 212);
+static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(18, 59, 63);
+static constexpr uint16_t COL_YELLOW = RESONA_RGB(224, 190, 59);
+static constexpr uint16_t COL_YELLOW_DIM = RESONA_RGB(58, 48, 12);
+static constexpr uint16_t COL_RED = RESONA_RGB(218, 54, 68);
+
+enum Mode : uint8_t { Rest = 0, Selected = 1, Editing = 2 };
+
+static uint16_t ink(Mode m, uint16_t rest)
+{
+    return m == Selected ? COL_CYAN : (m == Editing ? COL_YELLOW : rest);
+}
+
+static uint16_t dim(Mode m)
+{
+    return m == Editing ? COL_YELLOW_DIM : COL_CYAN_DIM;
+}
+
+static const int16_t kSin[360] = {
+#include "sin_table.inc"
+};
+
+static int32_t sin_deg(int32_t deg)
+{
+    deg %= 360;
+    if (deg < 0) deg += 360;
+    return kSin[deg];
+}
+
+static int32_t cos_deg(int32_t deg) { return sin_deg(deg + 90); }
+
+static int32_t scale_q14(int32_t a, int32_t q14)
+{
+    const int32_t p = a * q14;
+    return (p >= 0 ? p + 8192 : p - 8192) / 16384;
+}
+
+static int32_t text_w(uint32_t scale_, const char *s)
+{
+    return resona_ui_text_width(scale_, s);
+}
+
+static void text_c(const resona_ui *ui, int32_t cx, int32_t y, uint32_t scale_,
+                   uint16_t c, const char *s)
+{
+    ui->text(ui->ctx, cx - text_w(scale_, s) / 2, y, scale_, c, s);
+}
+
+struct LtStore {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t selected;
+    uint8_t preset_slot;   // highlighted slot on PRESET page
+    uint8_t preset_used;   // bitmask of saved slots
+    uint8_t current_preset;  // last loaded slot, 0xFF = none
+    float values[P_COUNT];
+    float presets[kPresetCount][P_COUNT];
+};
+
+struct AppState {
+    const resona_platform *p;
+    resona::Effects fx;
+    uint32_t handle;
+    bool dsp_ready;
+    int dsp_error;
+    LtStore store;
+    uint8_t page;  // 0 LOOP, 1 DELAY, 2 REVERB, 3 PRESET
+    bool editing;
+    bool dirty;
+};
+
+static float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static int32_t permille(uint32_t param, float v)
+{
+    const float span = kMax[param] - kMin[param];
+    const float t = span > 0.0f ? (v - kMin[param]) * 1000.0f / span : 0.0f;
+    if (!(t > 0.0f)) return 0;
+    return t >= 1000.0f ? 1000 : (int32_t)t;
+}
+
+static void store_defaults(LtStore &st)
+{
+    st.magic = kStoreMagic;
+    st.version = kStoreVersion;
+    st.selected = 0u;
+    st.preset_slot = 0u;
+    st.preset_used = 0u;
+    st.current_preset = 0xFFu;
+    for (uint32_t i = 0; i < P_COUNT; ++i) st.values[i] = kDef[i];
+    for (uint32_t s = 0; s < kPresetCount; ++s)
+        for (uint32_t i = 0; i < P_COUNT; ++i) st.presets[s][i] = kDef[i];
+}
+
+static void store_load(AppState &s)
+{
+    LtStore loaded{};
+    if (s.p->app_store_read(0u, &loaded, sizeof(loaded)) == RESONA_OK &&
+        loaded.magic == kStoreMagic && loaded.version == kStoreVersion) {
+        loaded.selected = loaded.selected >= P_COUNT ? 0u : loaded.selected;
+        loaded.preset_slot = loaded.preset_slot >= kPresetCount ? 0u : loaded.preset_slot;
+        for (uint32_t i = 0; i < P_COUNT; ++i)
+            loaded.values[i] = clampf(loaded.values[i], kMin[i], kMax[i]);
+        for (uint32_t sl = 0; sl < kPresetCount; ++sl)
+            for (uint32_t i = 0; i < P_COUNT; ++i)
+                loaded.presets[sl][i] = clampf(loaded.presets[sl][i], kMin[i], kMax[i]);
+        s.store = loaded;
+        return;
+    }
+    store_defaults(s.store);
+}
+
+static void store_save(AppState &s)
+{
+    s.store.magic = kStoreMagic;
+    s.store.version = kStoreVersion;
+    (void)s.p->app_store_write(0u, &s.store, sizeof(s.store));
+}
+
+static void sync_all_dsp(AppState &s)
+{
+    if (!s.dsp_ready) return;
+    for (uint32_t i = 0; i < P_COUNT; ++i)
+        s.fx.param(s.handle, i, s.store.values[i]);
+}
+
+static void set_param(AppState &s, uint32_t index, float value)
+{
+    if (index >= P_COUNT) return;
+    value = clampf(value, kMin[index], kMax[index]);
+    if (value == s.store.values[index]) return;
+    s.store.values[index] = value;
+    if (s.dsp_ready) s.fx.param(s.handle, index, value);
+    store_save(s);
+    s.dirty = true;
+}
+
+static void load_preset(AppState &s, uint32_t slot)
+{
+    if (slot >= kPresetCount) return;
+    if (!(s.store.preset_used & (1u << slot))) return;
+    for (uint32_t i = 0; i < P_COUNT; ++i) {
+        s.store.values[i] = s.store.presets[slot][i];
+    }
+    s.store.current_preset = (uint8_t)slot;
+    sync_all_dsp(s);
+    store_save(s);
+    s.dirty = true;
+}
+
+static void save_preset(AppState &s, uint32_t slot)
+{
+    if (slot >= kPresetCount) return;
+    for (uint32_t i = 0; i < P_COUNT; ++i)
+        s.store.presets[slot][i] = s.store.values[i];
+    s.store.preset_used |= (uint8_t)(1u << slot);
+    s.store.current_preset = (uint8_t)slot;
+    store_save(s);
+    s.dirty = true;
+}
+
+static void connect_dsp(AppState &s)
+{
+    if (s.handle) {
+        s.fx.clear_routes();
+        (void)s.fx.commit();
+        (void)s.fx.destroy(s.handle);
+        s.handle = 0u;
+    } else {
+        s.dsp_error = s.fx.begin(s.p);
+        if (s.dsp_error != RESONA_OK) {
+            s.dsp_ready = false;
+            return;
+        }
+    }
+    s.dsp_ready = false;
+    s.fx.clear_error();
+    s.handle = s.fx.pack(kPackId, kPackVersion);
+    if (!s.handle && (s.fx.error() == RESONA_ERR_PACK_ID ||
+                      s.fx.error() == RESONA_ERR_PACK_VERSION)) {
+        s.fx.clear_error();
+        s.handle = s.fx.pack(kPackId);
+    }
+    if (!s.handle) {
+        s.dsp_error = s.fx.error();
+        if (s.p->log) s.p->log("Loop+Tail: DSP pack not found");
+        return;
+    }
+    s.fx.clear_routes();
+    s.fx.connect(s.fx.Guitar, s.handle, 1.0f, 0u, 0u);
+    s.fx.output(s.handle, 1.0f);
+    s.fx.capture(s.handle, 1.0f);
+    s.fx.connect(s.fx.Usb, s.fx.Output, 1.0f, 0u, 0u);
+    s.fx.connect(s.fx.Usb, s.fx.Output, 1.0f, 1u, 1u);
+    s.dsp_error = s.fx.commit();
+    if (s.dsp_error == RESONA_OK) {
+        (void)s.fx.enable(s.handle, true);
+        s.dsp_ready = true;
+        sync_all_dsp(s);
+    }
+}
+
+static bool is_toggle(uint32_t param)
+{
+    return param == P_DELAY_ON || param == P_REVERB_ON;
+}
+
+static bool is_choice(uint32_t param)
+{
+    return param == P_RECORD_MODE || param == P_DELAY_CHAR || param == P_REVERB_TYPE;
+}
+
+static void apply_turn(AppState &s, uint32_t param, int32_t detents)
+{
+    if (is_toggle(param)) {
+        if (detents != 0) set_param(s, param, detents > 0 ? 1.0f : 0.0f);
+        return;
+    }
+    float step;
+    if (is_choice(param) || param == P_LOOP_COUNT) {
+        step = 1.0f;
+    } else if (param == P_RECORD_TIME) {
+        step = 0.1f;
+    } else if (param == P_THRESHOLD) {
+        step = 1.0f;
+    } else {
+        step = (kMax[param] - kMin[param]) * 0.02f;
+    }
+    set_param(s, param, s.store.values[param] + step * (float)detents);
+}
+
+static void apply_press(AppState &s, uint32_t param)
+{
+    if (is_toggle(param)) {
+        set_param(s, param, s.store.values[param] >= 0.5f ? 0.0f : 1.0f);
+        return;
+    }
+    set_param(s, param, kDef[param]);
+}
+
+static void move_selection(AppState &s, int32_t detents)
+{
+    int32_t sel = (int32_t)s.store.selected;
+    while (detents != 0) {
+        sel = (sel + (detents > 0 ? 1 : (int32_t)P_COUNT - 1)) % (int32_t)P_COUNT;
+        detents += detents > 0 ? -1 : 1;
+    }
+    if (sel != (int32_t)s.store.selected) {
+        s.store.selected = (uint8_t)sel;
+        s.page = page_of((uint32_t)sel);
+        store_save(s);
+        s.dirty = true;
+    }
+}
+
+// Fixed CC map CC20..CC31 in parameter order. Knobs scale 0..127 over
+// their range; choices divide the range; toggles switch at 64.
+static void apply_cc(AppState &s, uint8_t cc, uint8_t value)
+{
+    if (cc < 20u || cc >= 20u + P_COUNT) return;
+    const uint32_t i = cc - 20u;
+    if (is_toggle(i)) {
+        set_param(s, i, value >= 64u ? 1.0f : 0.0f);
+    } else if (is_choice(i) || i == P_LOOP_COUNT) {
+        const float span = kMax[i] - kMin[i];
+        float v = kMin[i] + (float)value * (span + 1.0f) / 128.0f;
+        if (v > kMax[i]) v = kMax[i];
+        set_param(s, i, (float)(int32_t)(v + 0.5f));
+    } else {
+        set_param(s, i, kMin[i] + (float)value * (kMax[i] - kMin[i]) / 127.0f);
+    }
+}
+
+static Mode cell_mode(const AppState &s, uint32_t param)
+{
+    if (param != s.store.selected) return Rest;
+    return s.editing ? Editing : Selected;
+}
+
+static void draw_arc_knob(AppState &s, const resona_ui *ui, int32_t cx, int32_t cy,
+                          uint32_t param, Mode m)
+{
+    const uint16_t line = ink(m, COL_INK);
+    const int32_t shown = permille(param, s.store.values[param]);
+    const int32_t lit = shown > 0 ? (shown * 10 + 500) / 1000 + 1 : 0;
+    resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, 11, 2, COL_GRID);
+    resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, (uint32_t)lit, 2, ink(m, COL_CYAN));
+    resona_ui_ellipse(ui, cx, cy, 11, 11, line);
+    const int32_t a = 225 + 270 * shown / 1000;
+    resona_ui_line(ui, cx, cy, cx + scale_q14(9, sin_deg(a)),
+                   cy - scale_q14(9, cos_deg(a)), ink(m, COL_CYAN));
+    char num[16];
+    const float v = s.store.values[param];
+    if (param == P_RECORD_TIME) {
+        const int32_t whole = (int32_t)v;
+        const int32_t tenth = (int32_t)((v - (float)whole) * 10.0f + 0.5f);
+        s.p->format(num, sizeof(num), "%u.%u", (unsigned)whole, (unsigned)tenth);
+    } else if (param == P_THRESHOLD) {
+        s.p->format(num, sizeof(num), "-%u", (unsigned)(-v + 0.5f));
+    } else {
+        s.p->format(num, sizeof(num), "%u", (unsigned)(v + 0.5f));
+    }
+    const char *unit = kUnits[param];
+    const int32_t uw = unit[0] ? text_w(1, unit) + 3 : 0;
+    const bool fits = text_w(2, num) + uw <= 72;
+    const uint32_t sc = fits ? 2 : 1;
+    const int32_t nw = text_w(sc, num);
+    const int32_t left = cx - (nw + uw) / 2;
+    const uint16_t c = m == Rest ? COL_INK : line;
+    text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+    ui->text(ui->ctx, left, cy + 18, sc, c, num);
+    if (uw) {
+        ui->text(ui->ctx, left + nw + 3, cy + 18 + (sc == 2 ? 7 : 0), 1, COL_MUTED, unit);
+    }
+}
+
+static void draw_switch(const resona_ui *ui, int32_t cx, int32_t cy, bool on,
+                        uint32_t param, Mode m)
+{
+    const uint16_t line = m == Rest ? (on ? COL_INK : COL_MUTED) : ink(m, COL_INK);
+    resona_ui_frame(ui, cx - 18, cy - 6, 36, 12, 1, line);
+    if (on) ui->rect(ui->ctx, cx - 17, cy - 5, 34, 10, dim(m));
+    ui->rect(ui->ctx, on ? cx + 6 : cx - 18, cy - 6, 12, 12, line);
+    text_c(ui, cx, cy - 22, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+    text_c(ui, cx, cy + 18, 1, on ? COL_CYAN : COL_MUTED, on ? "ON" : "OFF");
+}
+
+static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
+                        int32_t choice, uint32_t param, Mode m)
+{
+    const char *const *choices = param == P_RECORD_MODE ? kModeChoices
+                                 : param == P_DELAY_CHAR ? kCharChoices
+                                                         : kTypeChoices;
+    const int32_t count = param == P_RECORD_MODE ? 2 : param == P_DELAY_CHAR ? 5 : 6;
+    const uint16_t line = ink(m, COL_INK);
+    const int32_t top = cy - 12;
+    if (choice < 0) choice = 0;
+    if (choice > count - 1) choice = count - 1;
+    const int32_t segW = count <= 3 ? 12 : 8;
+    const int32_t gap = 4;
+    const int32_t total = count * segW + (count - 1) * gap;
+    for (int32_t i = 0; i < count; ++i) {
+        const int32_t x = cx - total / 2 + i * (segW + gap);
+        if (i == choice) {
+            ui->rect(ui->ctx, x, top, segW, 10, ink(m, COL_CYAN));
+        } else {
+            resona_ui_frame(ui, x, top, segW, 10, 1, COL_GRID);
+        }
+    }
+    text_c(ui, cx, cy + 18, 1, m == Rest ? COL_MUTED : line, kNames[param]);
+    const char *txt = choices[choice];
+    const uint32_t sc = text_w(2, txt) <= 72 ? 2 : 1;
+    text_c(ui, cx, cy + 30, sc, m == Rest ? COL_INK : line, txt);
+}
+
+static void draw_preset_page(AppState &s, const resona_ui *ui)
+{
+    for (uint32_t slot = 0; slot < kPresetCount; ++slot) {
+        const int32_t col = (int32_t)(slot % 4u);
+        const int32_t row = (int32_t)(slot / 4u);
+        const int32_t x = 40 + col * 80;
+        const int32_t y = 52 + row * 62;
+        const bool used = (s.store.preset_used & (1u << slot)) != 0;
+        const bool highlighted = slot == s.store.preset_slot;
+        const bool current = slot == s.store.current_preset;
+        const uint16_t line = highlighted ? COL_CYAN : used ? COL_INK : COL_GRID;
+        resona_ui_frame(ui, x - 30, y - 18, 60, 36, highlighted ? 2 : 1, line);
+        if (current) ui->rect(ui->ctx, x - 29, y - 17, 58, 34, COL_CYAN_DIM);
+        char num[4];
+        s.p->format(num, sizeof(num), "%u", (unsigned)(slot + 1u));
+        text_c(ui, x, y - 8, 2, used ? COL_INK : COL_MUTED, num);
+        text_c(ui, x, y + 22, 1, used ? COL_MUTED : COL_GRID,
+               used ? "SAVED" : "EMPTY");
+    }
+}
+
+static void draw_screen(AppState &s)
+{
+    uint16_t *px = nullptr;
+    uint32_t stride = 0u;
+    resona_ui *ui = s.p->screen_begin(&px, &stride);
+    if (!ui || !px) return;
+    (void)px;
+    (void)stride;
+    static const char *const kTitles[4] = {
+        "LOOP+TAIL - LOOP", "LOOP+TAIL - DELAY",
+        "LOOP+TAIL - REVERB", "LOOP+TAIL - PRESET",
+    };
+    static const char *const kCounters[4] = {"1/4", "2/4", "3/4", "4/4"};
+    ui->clear(ui->ctx, COL_BG);
+    ui->text(ui->ctx, 8, 6, 2, COL_INK, kTitles[s.page]);
+    ui->text(ui->ctx, 312 - text_w(1, kCounters[s.page]), 8, 1, COL_MUTED,
+             kCounters[s.page]);
+    resona_ui_dotline(ui, 8, 28, 311, 28, 3, COL_GRID);
+    if (s.page == 3) {
+        draw_preset_page(s, ui);
+    } else {
+        for (uint32_t i = 0; i < P_COUNT; ++i) {
+            const Cell &c = kCells[i];
+            if (c.page != s.page) continue;
+            const int32_t x = cell_x(c.page, c.row, c.col);
+            const int32_t y = kRowY[c.row];
+            const Mode m = cell_mode(s, c.param);
+            if (is_toggle(c.param)) {
+                draw_switch(ui, x, y, s.store.values[c.param] >= 0.5f, c.param, m);
+            } else if (is_choice(c.param)) {
+                draw_choice(ui, x, y, (int32_t)(s.store.values[c.param] + 0.5f),
+                            c.param, m);
+            } else {
+                draw_arc_knob(s, ui, x, y, c.param, m);
+            }
+        }
+    }
+    if (!s.dsp_ready) {
+        ui->rect(ui->ctx, 8, 158, 304, 12, COL_RED);
+        ui->text(ui->ctx, 14, 160, 1u, COL_INK, "INSTALL LOOP+TAIL DSP 0.1.0");
+    } else if (s.page == 3) {
+        text_c(ui, 160, 162, 1, COL_MUTED, "SEL pick - CUST load - long save");
+    } else {
+        text_c(ui, 160, 162, 1, COL_MUTED, "SEL select - CUST change");
+    }
+    s.p->screen_present(0, 0, 320, 172);
+    s.dirty = false;
+}
+
+static int init(void *state, const resona_platform *platform)
+{
+    AppState *s = static_cast<AppState *>(state);
+    s->p = platform;
+    s->handle = 0u;
+    s->dsp_ready = false;
+    s->dsp_error = RESONA_OK;
+    s->editing = false;
+    s->dirty = true;
+    store_load(*s);
+    s->page = page_of(s->store.selected);
+    connect_dsp(*s);
+    draw_screen(*s);
+    return 0;
+}
+
+static void event(void *state, const resona_app_event *ev)
+{
+    AppState *s = static_cast<AppState *>(state);
+    if (!ev) return;
+    switch (ev->kind) {
+        case RESONA_APP_EV_INPUT: {
+            const resona_event &in = ev->u.input;
+            if (in.input == RESONA_INPUT_SELECTOR) {
+                s->editing = false;
+                if (in.kind == RESONA_EVENT_TURN) {
+                    if (s->page == 3) {
+                        int32_t slot = (int32_t)s->store.preset_slot + in.value;
+                        slot %= (int32_t)kPresetCount;
+                        if (slot < 0) slot += (int32_t)kPresetCount;
+                        s->store.preset_slot = (uint8_t)slot;
+                        store_save(*s);
+                        s->dirty = true;
+                    } else {
+                        move_selection(*s, in.value);
+                    }
+                } else if (in.kind == RESONA_EVENT_CLICK) {
+                    s->page = (uint8_t)((s->page + 1u) % 4u);
+                    if (s->page < 3u) s->store.selected = kFirstParam[s->page];
+                    store_save(*s);
+                    s->dirty = true;
+                }
+            } else if (in.input == RESONA_INPUT_CUSTOMIZE) {
+                if (s->page == 3) {
+                    s->editing = false;
+                    if (in.kind == RESONA_EVENT_CLICK) {
+                        load_preset(*s, s->store.preset_slot);
+                    } else if (in.kind == RESONA_EVENT_LONG) {
+                        save_preset(*s, s->store.preset_slot);
+                    }
+                } else if (in.kind == RESONA_EVENT_TURN) {
+                    s->editing = true;
+                    apply_turn(*s, s->store.selected, in.value);
+                } else if (in.kind == RESONA_EVENT_CLICK) {
+                    s->editing = false;
+                    apply_press(*s, s->store.selected);
+                } else if (in.kind == RESONA_EVENT_LONG) {
+                    s->editing = false;
+                    if (is_toggle(s->store.selected)) {
+                        set_param(*s, s->store.selected, 0.0f);
+                    } else {
+                        set_param(*s, s->store.selected, kDef[s->store.selected]);
+                    }
+                }
+            }
+            break;
+        }
+        case RESONA_APP_EV_MIDI: {
+            if (ev->u.midi.len >= 3u && ev->u.midi.data) {
+                const uint8_t status = ev->u.midi.data[0] & 0xF0u;
+                if (status == 0xB0u) {
+                    apply_cc(*s, (uint8_t)(ev->u.midi.data[1] & 0x7Fu),
+                             (uint8_t)(ev->u.midi.data[2] & 0x7Fu));
+                }
+            } else if (ev->u.midi.len >= 2u && ev->u.midi.data) {
+                const uint8_t status = ev->u.midi.data[0] & 0xF0u;
+                if (status == 0xC0u) {
+                    load_preset(*s, (uint32_t)(ev->u.midi.data[1] & 0x7Fu));
+                }
+            }
+            break;
+        }
+        case RESONA_APP_EV_CHANGED: {
+            if (ev->u.changed.what == RESONA_CHANGED_MODELS) {
+                connect_dsp(*s);
+                s->dirty = true;
+            }
+            break;
+        }
+        case RESONA_APP_EV_AUDIO: {
+            if (s->dsp_ready) sync_all_dsp(*s);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+static void frame(void *state, uint32_t ms)
+{
+    AppState *s = static_cast<AppState *>(state);
+    (void)ms;
+    if (s->dirty) draw_screen(*s);
+}
+
+static const resona_app kApp = {
+    RESONA_PLATFORM_VERSION, sizeof(resona_app),
+    RESONA_APP_ID, RESONA_APP_NAME, RESONA_APP_VERSION,
+    sizeof(AppState), 32768u,
+    init, event, frame,
+};
+
+}  // namespace
+
+extern "C" RESONA_EXPORT const resona_app *resona_app_get(void)
+{
+    return &kApp;
+}

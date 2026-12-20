@@ -1,0 +1,1 @@
+{"api":1,"description":"Box App for the Loop+Tail module (org.looptail.resona): LOOP, DELAY, REVERB and PRESET pages, 8 internal presets, fixed MIDI CC map, program change loads presets, remembered settings.","id":"org.looptail.resona-box","kind":"app","name":"Loop+Tail","sources":["src/app.cpp"],"version":"0.1.0"}
