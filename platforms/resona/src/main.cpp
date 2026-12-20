@@ -34,7 +34,7 @@ struct State {
 // in fast SRAM stays small.
 const resona_buffer_request kBufferRequests[] = {
     {1, RESONA_MEMORY_PSRAM, kPoolSamples * sizeof(int16_t), 128},
-    {2, RESONA_MEMORY_PSRAM, 48000 * sizeof(float), 128},
+    {2, RESONA_MEMORY_PSRAM, 50400 * sizeof(float), 128},
     {3, RESONA_MEMORY_PSRAM, 24576 * sizeof(float), 128},
     {4, RESONA_MEMORY_PSRAM, 4096 * sizeof(float), 128},
 };
@@ -211,7 +211,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.3.2",
+    "org.looptail.resona", "Loop+Tail", "0.3.3",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

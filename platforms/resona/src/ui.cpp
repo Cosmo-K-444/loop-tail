@@ -88,6 +88,13 @@ const char *const *choices_for(uint32_t param, int32_t &count)
     }
 }
 
+constexpr uint16_t kBrightYellow = 0xFFE0u;  // RGB565 bright yellow
+constexpr uint16_t kBrightYellowDim = 0x4200u;
+uint16_t ink_mode(resona::ui::Mode m, uint16_t rest)
+{
+    return m == resona::ui::Rest ? rest : kBrightYellow;
+}
+
 resona::ui::Mode cell_mode(const Screen &s, uint32_t param)
 {
     if ((int)param != s.form.selected()) return resona::ui::Rest;
@@ -98,17 +105,17 @@ void draw_arc_knob(const resona_ui *ui, int32_t cx, int32_t cy,
                    const resona::ui::Knob &k, resona::ui::Mode m)
 {
     using namespace resona::ui;
-    const uint16_t line = detail::ink(m, col::INK);
+    const uint16_t line = ink_mode(m, col::INK);
     const int32_t shown = k.shown;
     const int32_t lit = shown > 0 ? (shown * 10 + 500) / 1000 + 1 : 0;
     resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, 11, 2, col::GRID);
     resona_ui_dots(ui, cx, cy, 14, 14, 225, 270, 11, (uint32_t)lit, 2,
-                   detail::ink(m, col::CYAN));
+                   ink_mode(m, kBrightYellow));
     resona_ui_ellipse(ui, cx, cy, 11, 11, line);
     const int32_t a = 225 + 270 * shown / 1000;
     const int32_t px = cx + detail::scale(9, detail::sin_deg(a));
     const int32_t py = cy - detail::scale(9, detail::cos_deg(a));
-    resona_ui_line(ui, cx, cy, px, py, detail::ink(m, col::CYAN));
+    resona_ui_line(ui, cx, cy, px, py, ink_mode(m, kBrightYellow));
 
     char num[20];
     char name[24];
@@ -138,12 +145,12 @@ void draw_switch(const resona_ui *ui, int32_t cx, int32_t cy, bool on,
                  const char *name, resona::ui::Mode m)
 {
     using namespace resona::ui;
-    const uint16_t line = detail::ink(m, on ? col::INK : col::MUTED);
+    const uint16_t line = ink_mode(m, on ? col::INK : col::MUTED);
     resona_ui_frame(ui, cx - 18, cy - 6, 36, 12, 1, line);
-    if (on) ui->rect(ui->ctx, cx - 17, cy - 5, 34, 10, detail::dim(m));
+    if (on) ui->rect(ui->ctx, cx - 17, cy - 5, 34, 10, kBrightYellowDim);
     ui->rect(ui->ctx, on ? cx + 6 : cx - 18, cy - 6, 12, 12, line);
     detail::text_c(ui, cx, cy - 22, 1, m == Rest ? col::MUTED : line, name);
-    detail::text_c(ui, cx, cy + 18, 1, on ? col::CYAN : col::MUTED,
+    detail::text_c(ui, cx, cy + 18, 1, on ? kBrightYellow : col::MUTED,
                    on ? "ON" : "OFF");
 }
 
@@ -152,7 +159,7 @@ void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy, int32_t choice,
                  resona::ui::Mode m)
 {
     using namespace resona::ui;
-    const uint16_t line = detail::ink(m, col::INK);
+    const uint16_t line = ink_mode(m, col::INK);
     const int32_t top = cy - 12;
     if (choice < 0) choice = 0;
     if (choice > count - 1) choice = count - 1;
@@ -162,7 +169,7 @@ void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy, int32_t choice,
     for (int32_t i = 0; i < count; ++i) {
         const int32_t x = cx - total / 2 + i * (segW + gap);
         if (i == choice) {
-            ui->rect(ui->ctx, x, top, segW, 10, detail::ink(m, col::CYAN));
+            ui->rect(ui->ctx, x, top, segW, 10, ink_mode(m, kBrightYellow));
         } else {
             resona_ui_frame(ui, x, top, segW, 10, 1, col::GRID);
         }
@@ -202,8 +209,8 @@ void screen_init(Screen &s, const char *title)
         const int cs = choice_slot(i);
         if (ks >= 0) {
             // DELAY TIME stored value folds boosts; the standalone
-            // knob itself stays 1..200 ms.
-            const float kmax = i == P_DELAY_TIME ? 200.0f : kParams[i].max;
+            // knob itself stays 1..1000 ms.
+            const float kmax = i == P_DELAY_TIME ? 1000.0f : kParams[i].max;
             s.knob[ks].init(x, y, kParams[i].name, kParams[i].min, kmax,
                             kParams[i].def, kParams[i].unit);
             if (kParams[i].min > 0.0f && kParams[i].max >= 20.0f * kParams[i].min)

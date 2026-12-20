@@ -135,16 +135,20 @@ inline bool decode_octave(float value, float& octave,
     return true;
 }
 
-// DELAY TIME: code = 1000 + (packed * 200 + (ms - 1)), boosts
-// folded in. DELAY toggle itself stays plain 0/1.
+// DELAY TIME: code = 400000 + (packed * 1000 + (ms - 1)), boosts
+// folded in, ms 1..1000. Codes 1000..337199 are the older
+// 200 ms-maximum packing and still decode as written. Plain values
+// below 1000 are old presets in milliseconds. DELAY toggle itself
+// stays plain 0/1.
+constexpr int kDelayBase = 400000;
 inline float encode_delay_time(float delayMs, float springBoost,
                                float analogBoost) {
     int ms = (int)(delayMs + 0.5f);
     if (ms < 1) ms = 1;
-    if (ms > 200) ms = 200;
+    if (ms > 1000) ms = 1000;
     const int packed = quantize(analogBoost, kTuneSteps) * kTuneSteps +
                        quantize(springBoost, kTuneSteps);
-    return (float)(kBase + packed * 200 + (ms - 1));
+    return (float)(kDelayBase + packed * 1000 + (ms - 1));
 }
 inline bool decode_delay_time(float value, float& delayMs,
                               float& springBoost, float& analogBoost) {
@@ -156,9 +160,11 @@ inline bool decode_delay_time(float value, float& delayMs,
         analogBoost = kTuneDefault[7];
         return false;
     }
-    const int rest = code - kBase;
-    delayMs = (float)(rest % 200) + 1.0f;
-    int packed = rest / 200;
+    const bool wide = code >= kDelayBase;
+    const int rest = code - (wide ? kDelayBase : kBase);
+    const int span = wide ? 1000 : 200;
+    delayMs = (float)(rest % span) + 1.0f;
+    int packed = rest / span;
     springBoost = dequantize_tune(packed % kTuneSteps);
     packed /= kTuneSteps;
     analogBoost = dequantize_tune(packed % kTuneSteps);

@@ -172,7 +172,7 @@ void Engine::setParams(const Params& p) {
         q.tunePercent[i] = clampf(q.tunePercent[i], 0.0f, 200.0f);
     for (int i = 0; i < 4; ++i)
         q.fadeStrength[i] = clampf(q.fadeStrength[i], 0.0f, 1.0f);
-    q.delayTimeMs = clampf(q.delayTimeMs, 1.0f, 200.0f);
+    q.delayTimeMs = clampf(q.delayTimeMs, 1.0f, 1000.0f);
     q.delayTailMs = clampf(q.delayTailMs, 0.0f, 10000.0f);
     TailRange range = reverbTailRange(q.reverbType);
     q.reverbTailMs = clampf(q.reverbTailMs, range.minMs, range.maxMs);
@@ -330,8 +330,10 @@ void Engine::finishRecording(Layer& layer) {
     layer.pos = 0;
     layer.loopsDone = 0;
     if (params_.loopCount == 0) {
-        // Loop off: no repeat playback, tail still plays.
-        enterTail(layer);
+        // Loop off: no second playback. Delay and reverb already
+        // carry the live note; the layer ends and pool space returns.
+        freeRegion(layer.poolOffset);
+        layer.active = false;
     } else {
         layer.state = 1;
     }

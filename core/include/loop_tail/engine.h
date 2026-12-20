@@ -14,13 +14,13 @@ enum class LoopFade { Off, Decay, Build, EdgeUp, EdgeDown };
 struct Params {
     float recordTimeSeconds = 2.0f;   // 0.5 .. 8.0
     RecordMode recordMode = RecordMode::Fixed;
-    int loopCount = 4;                // 0 .. 16, zero: no repeat, tail plays
+    int loopCount = 4;                // 0 .. 16, zero: no second playback
     float thresholdDb = -36.0f;       // -60 .. -6
     float loopLevelPercent = 100.0f;   // 0 .. 100
     LoopFade loopFade = LoopFade::Off;
     float loopFadeAmount = 0.0f;      // 0 .. 1, strength within the type
 
-    float delayTimeMs = 50.0f;        // 1 .. 200
+    float delayTimeMs = 50.0f;        // 1 .. 1000
     float delayTailMs = 200.0f;       // 0 .. 10000, zero is off
     bool delayOn = true;
     DelayCharacter delayCharacter = DelayCharacter::Tape;
@@ -49,7 +49,7 @@ TailRange reverbTailRange(ReverbType type);
 // layer recordings out of it.
 // Caller-owned workspace for the delay line, reverb network and
 // shimmer buffer, so engine state stays small on every platform.
-// Required sizes: delay 48000, reverb 24576, shimmer 4096 floats.
+// Required sizes: delay 50400, reverb 24576, shimmer 4096 floats.
 struct Workspace {
     float* delay = nullptr;
     int delaySamples = 0;
@@ -116,7 +116,7 @@ private:
     int preWrite_ = 0;
 
     // Shared delay
-    static constexpr int kDelayMaxSamples = 48000;  // 1 s at 48 kHz, scaled on init
+    static constexpr int kDelayMaxSamples = 50400;  // 1.05 s at 48 kHz, scaled on init
     float* delayLine_ = nullptr;
     int delayCapacity_ = 0;
     int delayWrite_ = 0;

@@ -19,13 +19,13 @@ static const float kRate = 48000.0f;
 
 struct Rig {
     std::vector<int16_t> pool;
-    std::vector<float> delayWs{std::vector<float>(48000)};
+    std::vector<float> delayWs{std::vector<float>(50400)};
     std::vector<float> reverbWs{std::vector<float>(24576)};
     std::vector<float> shimmerWs{std::vector<float>(4096)};
     Engine engine;
     Rig(float poolSeconds = 16.0f) : pool((size_t)(poolSeconds * kRate)) {
         Workspace ws;
-        ws.delay = delayWs.data(); ws.delaySamples = 48000;
+        ws.delay = delayWs.data(); ws.delaySamples = 50400;
         ws.reverb = reverbWs.data(); ws.reverbSamples = 24576;
         ws.shimmer = shimmerWs.data(); ws.shimmerSamples = 4096;
         engine.init(kRate, pool.data(), poolSeconds, ws);
@@ -356,7 +356,7 @@ int main() {
               "shimmer switch bounded and audible");
     }
 
-    // Loop count zero: record, no repeat playback, tail still plays.
+    // Loop count zero: record, no second playback; live reverb only.
     {
         Rig rig;
         Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 0;
@@ -366,7 +366,8 @@ int main() {
         float repeatEnergy = energy(out, 0.55f, 0.95f);
         float tailEnergy = energy(out, 0.55f, 1.4f);
         std::printf("loop0 repeat %.4f tail %.4f\n", repeatEnergy, tailEnergy);
-        CHECK(tailEnergy > 0.001f, "loop zero tail still plays");
+        CHECK(rig.engine.activeLayers() == 0,
+              "loop zero layer ends and pool returns");
         // No full-level repeat: energy well below a loop-1 playback.
         Rig rig1;
         p.loopCount = 1; p.reverbOn = false;
@@ -432,6 +433,16 @@ int main() {
               "delay time fold boundaries");
         // Old presets: plain ms, default boosts; plain toggle value
         // as stored (slot 45 style delay 0 stays off, 1 stays on).
+        code = fold::encode_delay_time(1000.0f, 115.0f, 105.0f);
+        CHECK(fold::decode_delay_time(code, ms, sb, ab) &&
+              ms == 1000.0f && sb == 115.0f && ab == 105.0f,
+              "delay time fold round trip 1000ms boosts");
+        // Older 200 ms-maximum packed code still decodes as written:
+        // packed boosts 115/105 = q 23/21, ms 200.
+        code = 1000.0f + (float)((21 * 41 + 23) * 200 + 199);
+        CHECK(fold::decode_delay_time(code, ms, sb, ab) &&
+              ms == 200.0f && sb == 115.0f && ab == 105.0f,
+              "old packed delay time decodes");
         CHECK(!fold::decode_delay_time(50.0f, ms, sb, ab) &&
               ms == 50.0f && sb == 115.0f && ab == 105.0f,
               "old delay time decodes default boosts");

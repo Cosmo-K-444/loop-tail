@@ -1,4 +1,4 @@
-// app.cpp: Loop+Tail Box App v0.3.1 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.3.3 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Six pages:
@@ -83,7 +83,7 @@ static constexpr float kMin[P_COUNT] = {
     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
     0.0f, 0.0f, 0.0f, 0.0f};
 static constexpr float kMax[P_COUNT] = {
-    8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 200.0f, 10000.0f, 1.0f, 4.0f, 12.0f,
+    8.0f, 1.0f, 16.0f, -6.0f, 4.0f, 1000.0f, 10000.0f, 1.0f, 4.0f, 12.0f,
     5.0f, 10000.0f, 1.0f,
     200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f,
     100.0f, 100.0f, 100.0f, 100.0f};
@@ -157,9 +157,9 @@ static constexpr uint16_t COL_BG = RESONA_RGB(7, 9, 12);
 static constexpr uint16_t COL_INK = RESONA_RGB(232, 227, 211);
 static constexpr uint16_t COL_MUTED = RESONA_RGB(178, 172, 160);
 static constexpr uint16_t COL_GRID = RESONA_RGB(64, 62, 58);
-static constexpr uint16_t COL_CYAN = RESONA_RGB(39, 206, 212);
-static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(18, 59, 63);
-static constexpr uint16_t COL_YELLOW = RESONA_RGB(224, 190, 59);
+static constexpr uint16_t COL_CYAN = RESONA_RGB(255, 235, 0);  // bright yellow
+static constexpr uint16_t COL_CYAN_DIM = RESONA_RGB(66, 58, 0);  // dim bright yellow
+static constexpr uint16_t COL_YELLOW = RESONA_RGB(255, 235, 0);
 static constexpr uint16_t COL_YELLOW_DIM = RESONA_RGB(58, 48, 12);
 static constexpr uint16_t COL_RED = RESONA_RGB(218, 54, 68);
 
@@ -440,7 +440,7 @@ static void readback_values(AppState &s)
             fold::decode_delay_time(v, vals[P_DELAY_TIME],
                                     vals[P_TUNE_SPRING_BOOST],
                                     vals[P_TUNE_ANALOG_BOOST]);
-            vals[P_DELAY_TIME] = clampf(vals[P_DELAY_TIME], 1.0f, 200.0f);
+            vals[P_DELAY_TIME] = clampf(vals[P_DELAY_TIME], 1.0f, 1000.0f);
         } else if (i == 7u) {
             int choice = 0;
             fold::decode_choice_tune(v, 5, choice, vals[P_TUNE_CLOUD],
@@ -789,39 +789,48 @@ static void draw_choice(const resona_ui *ui, int32_t cx, int32_t cy,
 
 static void draw_preset_page(AppState &s, const resona_ui *ui)
 {
-    // Box slots 1..50 as a 10 by 5 grid. Used slots in ink, empty in
-    // grey, the playing slot filled, the picked slot framed.
-    for (uint32_t slot = 0; slot < kPresetCount; ++slot) {
-        const int32_t col = (int32_t)(slot % 10u);
-        const int32_t row = (int32_t)(slot / 10u);
-        const int32_t x = 20 + col * 31;
-        const int32_t y = 44 + row * 20;
-        const bool used = slot_used(s, slot, nullptr);
-        const bool highlighted = slot == s.store.preset_slot;
-        const bool current = (int32_t)slot == s.active_preset;
-        if (current) ui->rect(ui->ctx, x - 14, y - 8, 28, 16, COL_CYAN_DIM);
-        if (highlighted)
-            resona_ui_frame(ui, x - 14, y - 8, 28, 16, 2, COL_CYAN);
-        char num[4];
-        s.p->format(num, sizeof(num), "%u", (unsigned)(slot + 1u));
-        text_c(ui, x, y - 3, 1, used ? COL_INK : COL_GRID, num);
-    }
+    // Preset selector knob: SELECTOR turn picks slot 1..50,
+    // CUSTOMIZE click loads, long-press saves. Slot name and
+    // used/empty state show under the knob; the playing slot is
+    // named when it differs from the picked slot.
+    const uint32_t slot = s.store.preset_slot;
     resona_preset_info info{};
-    const bool used = slot_used(s, s.store.preset_slot, &info);
+    const bool used = slot_used(s, slot, &info);
+    const int32_t cx = 160;
+    const int32_t cy = 82;
+    const int32_t shown = (int32_t)(slot * 1000u / (kPresetCount - 1u));
+    const int32_t lit = shown > 0 ? (shown * 10 + 500) / 1000 + 1 : 1;
+    resona_ui_dots(ui, cx, cy, 34, 34, 225, 270, 11, 11, 3, COL_GRID);
+    resona_ui_dots(ui, cx, cy, 34, 34, 225, 270, 11, (uint32_t)lit, 3,
+                   COL_CYAN);
+    resona_ui_ellipse(ui, cx, cy, 27, 27, COL_CYAN);
+    const int32_t a = 225 + 270 * shown / 1000;
+    resona_ui_line(ui, cx, cy, cx + scale_q14(22, sin_deg(a)),
+                   cy - scale_q14(22, cos_deg(a)), COL_CYAN);
+    char num[4];
+    s.p->format(num, sizeof(num), "%u", (unsigned)(slot + 1u));
+    text_c(ui, cx, cy - 8, 3, COL_INK, num);
+    text_c(ui, cx, cy - 52, 1, COL_CYAN, "PRESET");
     char line[64];
     if (s.confirm_save) {
         s.p->format(line, sizeof(line), "OVERWRITE SLOT %u? CUST YES - SEL NO",
-                    (unsigned)(s.store.preset_slot + 1u));
-        text_c(ui, 160, 148, 1, COL_YELLOW, line);
+                    (unsigned)(slot + 1u));
+        text_c(ui, 160, 140, 1, COL_YELLOW, line);
     } else if (used && info.name[0]) {
         s.p->format(line, sizeof(line), "SLOT %u - %s",
-                    (unsigned)(s.store.preset_slot + 1u), info.name);
-        text_c(ui, 160, 148, 1, COL_MUTED, line);
+                    (unsigned)(slot + 1u), info.name);
+        text_c(ui, 160, 140, 1, COL_MUTED, line);
     } else {
         s.p->format(line, sizeof(line), "SLOT %u - %s",
-                    (unsigned)(s.store.preset_slot + 1u),
-                    used ? "USED" : "EMPTY");
-        text_c(ui, 160, 148, 1, COL_MUTED, line);
+                    (unsigned)(slot + 1u), used ? "USED" : "EMPTY");
+        text_c(ui, 160, 140, 1, COL_MUTED, line);
+    }
+    if (s.active_preset >= 0 && (uint32_t)s.active_preset != slot) {
+        s.p->format(line, sizeof(line), "PLAYING SLOT %u",
+                    (unsigned)(s.active_preset + 1));
+        text_c(ui, 160, 150, 1, COL_MUTED, line);
+    } else if ((int32_t)slot == s.active_preset) {
+        text_c(ui, 160, 150, 1, COL_CYAN, "PLAYING");
     }
 }
 
@@ -958,6 +967,9 @@ static void event(void *state, const resona_app_event *ev)
             if (in.input == RESONA_INPUT_SELECTOR) {
                 s->editing = false;
                 s->confirm_save = false;  // any SELECTOR move cancels warning
+                s->job_error = 0;         // and clears a stuck preset error
+                s->message_frames = 0;
+                s->message[0] = '\0';
                 if (in.kind == RESONA_EVENT_TURN) {
                     move_selection(*s, in.value);
                 } else if (in.kind == RESONA_EVENT_CLICK) {
@@ -1045,7 +1057,10 @@ static void frame(void *state, uint32_t ms)
     AppState *s = static_cast<AppState *>(state);
     (void)ms;
     poll_job(*s);
-    if (s->message_frames > 0 && --s->message_frames == 0) s->dirty = true;
+    if (s->message_frames > 0 && --s->message_frames == 0) {
+        s->job_error = 0;  // error line clears with its message
+        s->dirty = true;
+    }
     if (s->limiter_frames > 0 && --s->limiter_frames == 0) s->dirty = true;
     // Exact limiter-hit flag: module adds a quarter millisecond
     // to the REVERB TAIL readback while the limiter is rounding.
