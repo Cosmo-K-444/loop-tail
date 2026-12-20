@@ -12,6 +12,6 @@ Companion Box App for the Loop+Tail module. Six pages: LOOP, DELAY, REVERB, TUNE
 - If the playing preset is not the Loop+Tail module, the screen warns in plain words and knobs keep working. Refusals show plain-words reasons. A failed preset load leaves the current preset playing.
 - Meter bars show output level on the left edge and input level on the right edge on every page. The top output segment turns red on the exact limiter-hit flag from the module, held briefly.
 
-Version 0.3.0, with sound module 0.3.0. Loops and wet play at 100 percent with a gentle automatic layer level and a 95 percent limiter ceiling. Reverb type changes apply at once with bounded stored values. Delay and reverb toggles fade wet off and on over 50 milliseconds. LOOP COUNT 0 records with no repeat playback and the tail still plays; LOOP COUNT 1 plays once, then the tail.
+Version 0.3.1, with sound module 0.3.1. Delay and reverb toggles store plain 0/1 values; SPRING and ANALOG boosts fold into the DELAY TIME stored value, so presets save them and old presets decode with default boosts. Loops and wet play at 100 percent with a gentle automatic layer level and a 95 percent limiter ceiling. Reverb type changes apply at once with bounded stored values. Delay and reverb toggles fade wet off and on over 50 milliseconds. LOOP COUNT 0 records with no repeat playback and the tail still plays; LOOP COUNT 1 plays once, then the tail.
 
 Status: built, not installed.

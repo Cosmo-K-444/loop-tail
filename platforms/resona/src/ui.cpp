@@ -201,7 +201,10 @@ void screen_init(Screen &s, const char *title)
         const int ts = toggle_slot(i);
         const int cs = choice_slot(i);
         if (ks >= 0) {
-            s.knob[ks].init(x, y, kParams[i].name, kParams[i].min, kParams[i].max,
+            // DELAY TIME stored value folds boosts; the standalone
+            // knob itself stays 1..200 ms.
+            const float kmax = i == P_DELAY_TIME ? 200.0f : kParams[i].max;
+            s.knob[ks].init(x, y, kParams[i].name, kParams[i].min, kmax,
                             kParams[i].def, kParams[i].unit);
             if (kParams[i].min > 0.0f && kParams[i].max >= 20.0f * kParams[i].min)
                 s.knob[ks].log_scale();
@@ -238,11 +241,9 @@ void screen_set(Screen &s, uint32_t index, float value)
         fold::decode_choice_tune(value, index == P_DELAY_CHAR ? 5 : 6,
                                  choice, a, b, 100.0f, 100.0f);
         value = (float)choice;
-    } else if (index == P_DELAY_ON) {
-        bool on = true;
+    } else if (index == P_DELAY_TIME) {
         float a = 0.0f, b = 0.0f;
-        fold::decode_delay_on(value, on, a, b);
-        value = on ? 1.0f : 0.0f;
+        fold::decode_delay_time(value, value, a, b);
     } else if (index == P_OCTAVE) {
         float oct = 0.0f, a = 0.0f, b = 0.0f;
         fold::decode_octave(value, oct, a, b);

@@ -9,7 +9,9 @@
 //   DELAY CHAR  character + CLOUD level + SHIMMER level (5% steps)
 //   REVERB TYPE type + ROOM level + HALL level (5% steps)
 //   OCTAVE      octave + PLATE level + SPRING level (5% steps)
-//   DELAY       on/off + SPRING boost + ANALOG boost (5% steps)
+//   DELAY TIME  delay ms + SPRING boost + ANALOG boost (5% steps)
+//   DELAY / REVERB toggles stay plain 0/1: platform toggle
+//   handling loses folded values above 1 (0.3.0 fault, saved 0).
 //
 // New codes start at 1000. Old presets hold small values (REC MODE
 // 0..201, choices 0..5, octave -12..12, toggles 0..1) and decode
@@ -133,25 +135,30 @@ inline bool decode_octave(float value, float& octave,
     return true;
 }
 
-// DELAY toggle: code = 1000 + (packed * 2 + on), boosts folded in.
-inline float encode_delay_on(bool on, float springBoost,
-                             float analogBoost) {
+// DELAY TIME: code = 1000 + (packed * 200 + (ms - 1)), boosts
+// folded in. DELAY toggle itself stays plain 0/1.
+inline float encode_delay_time(float delayMs, float springBoost,
+                               float analogBoost) {
+    int ms = (int)(delayMs + 0.5f);
+    if (ms < 1) ms = 1;
+    if (ms > 200) ms = 200;
     const int packed = quantize(analogBoost, kTuneSteps) * kTuneSteps +
                        quantize(springBoost, kTuneSteps);
-    return (float)(kBase + packed * 2 + (on ? 1 : 0));
+    return (float)(kBase + packed * 200 + (ms - 1));
 }
-inline bool decode_delay_on(float value, bool& on,
-                            float& springBoost, float& analogBoost) {
+inline bool decode_delay_time(float value, float& delayMs,
+                              float& springBoost, float& analogBoost) {
     const int code = (int)(value + 0.5f);
     if (code < kBase) {
-        on = value >= 0.5f;
+        // Old preset: plain milliseconds, default boosts.
+        delayMs = value;
         springBoost = kTuneDefault[6];
         analogBoost = kTuneDefault[7];
         return false;
     }
     const int rest = code - kBase;
-    on = (rest & 1) != 0;
-    int packed = rest / 2;
+    delayMs = (float)(rest % 200) + 1.0f;
+    int packed = rest / 200;
     springBoost = dequantize_tune(packed % kTuneSteps);
     packed /= kTuneSteps;
     analogBoost = dequantize_tune(packed % kTuneSteps);

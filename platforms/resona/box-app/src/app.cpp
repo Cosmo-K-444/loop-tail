@@ -1,4 +1,4 @@
-// app.cpp: Loop+Tail Box App v0.3.0 (org.looptail.resona-box).
+// app.cpp: Loop+Tail Box App v0.3.1 (org.looptail.resona-box).
 //
 // Companion Box App for the Loop+Tail Sound Module
 // (org.looptail.resona). Six pages:
@@ -325,7 +325,7 @@ static void set_message(AppState &s, const char *text)
 
 // App controls map onto the module's twelve parameters. FADE
 // selection and strengths fold into REC MODE, TUNE knobs fold into
-// DELAY CHAR, REVERB TYPE, OCTAVE and DELAY (see fold.h), so Box
+// DELAY CHAR, REVERB TYPE, OCTAVE and DELAY TIME (see fold.h), so Box
 // presets save them. Knobs write to the playing preset effect and
 // keep working with a warning if it is not Loop+Tail.
 static float module_value(const AppState &s, uint32_t module_index)
@@ -341,10 +341,10 @@ static float module_value(const AppState &s, uint32_t module_index)
                 (int)(v[P_RECORD_MODE] + 0.5f),
                 (int)(v[P_FADE] + 0.5f), strengths);
         }
-        case 6u:  // DELAY toggle + boosts
-            return fold::encode_delay_on(v[P_DELAY_ON] >= 0.5f,
-                                         v[P_TUNE_SPRING_BOOST],
-                                         v[P_TUNE_ANALOG_BOOST]);
+        case 4u:  // DELAY TIME + boosts (toggle stays plain 0/1)
+            return fold::encode_delay_time(v[P_DELAY_TIME],
+                                           v[P_TUNE_SPRING_BOOST],
+                                           v[P_TUNE_ANALOG_BOOST]);
         case 7u:  // DELAY CHAR + cloud/shimmer levels
             return fold::encode_choice_tune(
                 (int)(v[P_DELAY_CHAR] + 0.5f), 5,
@@ -436,11 +436,11 @@ static void readback_values(AppState &s)
             vals[P_FADE] = (float)fadeSel;
             for (int f = 0; f < 4; ++f)
                 vals[P_FADE_DECAY + f] = strengths[f] * 100.0f;
-        } else if (i == 6u) {
-            bool on = true;
-            fold::decode_delay_on(v, on, vals[P_TUNE_SPRING_BOOST],
-                                  vals[P_TUNE_ANALOG_BOOST]);
-            vals[P_DELAY_ON] = on ? 1.0f : 0.0f;
+        } else if (i == 4u) {
+            fold::decode_delay_time(v, vals[P_DELAY_TIME],
+                                    vals[P_TUNE_SPRING_BOOST],
+                                    vals[P_TUNE_ANALOG_BOOST]);
+            vals[P_DELAY_TIME] = clampf(vals[P_DELAY_TIME], 1.0f, 200.0f);
         } else if (i == 7u) {
             int choice = 0;
             fold::decode_choice_tune(v, 5, choice, vals[P_TUNE_CLOUD],
@@ -459,12 +459,9 @@ static void readback_values(AppState &s)
                                      fold::kTuneDefault[0],
                                      fold::kTuneDefault[1]);
             vals[P_REVERB_TYPE] = clampf((float)choice, 0.0f, 5.0f);
-        } else if (i == 11u) {
-            // Strip the limiter-hit quarter unit if present.
-            const int whole = (int)v;
-            vals[P_REVERB_ON] = (v - (float)whole >= 0.2f)
-                ? clampf((float)whole, 0.0f, 1.0f)
-                : clampf(v, 0.0f, 1.0f);
+        } else if (i == 10u) {
+            // Strip the limiter-hit quarter millisecond if present.
+            vals[P_REVERB_TAIL] = clampf((float)(int)v, 0.0f, 10000.0f);
         } else {
             const uint32_t idx = i < P_FADE ? i : i + 1u;
             vals[idx] = clampf(v, kMin[idx], kMax[idx]);
@@ -1050,11 +1047,12 @@ static void frame(void *state, uint32_t ms)
     poll_job(*s);
     if (s->message_frames > 0 && --s->message_frames == 0) s->dirty = true;
     if (s->limiter_frames > 0 && --s->limiter_frames == 0) s->dirty = true;
-    // Exact limiter-hit flag: module adds a quarter unit to the
-    // REVERB toggle readback while the limiter is rounding.
+    // Exact limiter-hit flag: module adds a quarter millisecond
+    // to the REVERB TAIL readback while the limiter is rounding.
+    // Toggles stay plain 0/1.
     if ((s->frame_count % 3u) == 0u) {
         float v = 0.0f;
-        if (s->p->program_effect_param_get(0u, 11u, &v) == RESONA_OK) {
+        if (s->p->program_effect_param_get(0u, 10u, &v) == RESONA_OK) {
             const int whole = (int)v;
             const bool hit = (v - (float)whole) >= 0.2f;
             if (hit) {

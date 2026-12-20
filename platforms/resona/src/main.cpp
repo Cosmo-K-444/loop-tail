@@ -57,15 +57,12 @@ void apply_param(State *st, uint32_t index, float value)
         }
         case P_LOOP_COUNT: p.loopCount = (int)(value + 0.5f); break;
         case P_THRESHOLD: p.thresholdDb = value; break;
-        case P_DELAY_TIME: p.delayTimeMs = value; break;
-        case P_DELAY_TAIL: p.delayTailMs = value; break;
-        case P_DELAY_ON: {
-            bool on = true;
-            fold::decode_delay_on(value, on, p.tunePercent[6],
-                                  p.tunePercent[7]);
-            p.delayOn = on;
+        case P_DELAY_TIME:
+            fold::decode_delay_time(value, p.delayTimeMs,
+                                    p.tunePercent[6], p.tunePercent[7]);
             break;
-        }
+        case P_DELAY_TAIL: p.delayTailMs = value; break;
+        case P_DELAY_ON: p.delayOn = value >= 0.5f; break;
         case P_DELAY_CHAR: {
             int c = 0;
             fold::decode_choice_tune(value, 5, c, p.tunePercent[4],
@@ -203,17 +200,18 @@ float get_param(const void *s, uint32_t index)
     const State *st = static_cast<const State *>(s);
     if (index >= (uint32_t)P_COUNT) return 0.0f;
     float v = st->raw[index];
-    // Exact limiter-hit flag for the Box App meter: a quarter unit
-    // added to the REVERB toggle readback while the limiter is
-    // rounding. The App strips it before decoding the toggle, and
-    // preset values decode the same way if it is ever captured.
-    if (index == P_REVERB_ON && st->engine.limiterHit()) v += 0.25f;
+    // Exact limiter-hit flag for the Box App meter: a quarter
+    // millisecond added to the REVERB TAIL readback while the
+    // limiter is rounding. Toggles stay plain 0/1 so platform
+    // toggle handling cannot lose them; if the quarter is ever
+    // captured into a preset it is a harmless 0.25 ms of tail.
+    if (index == P_REVERB_TAIL && st->engine.limiterHit()) v += 0.25f;
     return v;
 }
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.3.0",
+    "org.looptail.resona", "Loop+Tail", "0.3.1",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,

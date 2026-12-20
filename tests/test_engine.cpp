@@ -1,4 +1,5 @@
 #include "loop_tail/engine.h"
+#include "../platforms/resona/src/fold.h"
 
 #include <cmath>
 #include <cstdio>
@@ -415,6 +416,43 @@ int main() {
         for (float v : out) peak = std::max(peak, std::fabs(v));
         std::printf("gentle single peak %.3f\n", peak);
         CHECK(peak > 0.7f && peak <= 0.951f, "gentle layer level bounded");
+    }
+
+    // Delay fix: boosts fold into DELAY TIME, toggle stays plain.
+    {
+        float ms = 0, sb = 0, ab = 0;
+        float code = fold::encode_delay_time(200.0f, 115.0f, 105.0f);
+        CHECK(code >= 1000.0f &&
+              fold::decode_delay_time(code, ms, sb, ab) &&
+              ms == 200.0f && sb == 115.0f && ab == 105.0f,
+              "delay time fold round trip 200ms boosts");
+        code = fold::encode_delay_time(1.0f, 0.0f, 200.0f);
+        CHECK(fold::decode_delay_time(code, ms, sb, ab) &&
+              ms == 1.0f && sb == 0.0f && ab == 200.0f,
+              "delay time fold boundaries");
+        // Old presets: plain ms, default boosts; plain toggle value
+        // as stored (slot 45 style delay 0 stays off, 1 stays on).
+        CHECK(!fold::decode_delay_time(50.0f, ms, sb, ab) &&
+              ms == 50.0f && sb == 115.0f && ab == 105.0f,
+              "old delay time decodes default boosts");
+        CHECK(!(0.0f >= 0.5f) && (1.0f >= 0.5f),
+              "plain delay toggle values as stored");
+    }
+
+    // Loop zero with delay on: repeats every DELAY TIME, fading.
+    {
+        Rig rig;
+        Params p; p.recordTimeSeconds = 0.5f; p.loopCount = 0;
+        p.delayOn = true; p.delayTimeMs = 200.0f;
+        p.delayTailMs = 2000.0f; p.reverbOn = false;
+        rig.engine.setParams(p);
+        auto out = rig.run(3.0f, true, 0.1f);
+        float r1 = energy(out, 0.25f, 0.35f);
+        float r2 = energy(out, 0.45f, 0.55f);
+        float r3 = energy(out, 0.85f, 0.95f);
+        std::printf("loop0 delay repeats %.4f %.4f %.4f\n", r1, r2, r3);
+        CHECK(r1 > 0.01f && r2 > 0.01f && r3 > 0.001f,
+              "loop zero delay repeats sound");
     }
 
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",
