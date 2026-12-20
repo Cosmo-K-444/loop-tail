@@ -9,6 +9,7 @@ enum class RecordMode { Fixed, Auto };
 enum class DelayCharacter { Tape, Clean, Analog, PitchClimb, Pitch };
 enum class ReverbType { Room, Hall, Plate, Spring, Cloud, Shimmer };
 enum class LoopFade { Off, Decay, Build, EdgeUp, EdgeDown };
+enum class TailCurve { Front, Even, Back };
 
 // The twelve control items from the design document, with design defaults.
 struct Params {
@@ -38,6 +39,7 @@ struct Params {
                             100.0f, 100.0f, 115.0f, 105.0f};
     // Fade strength per type, 0..1: decay, build, edge up, edge down.
     float fadeStrength[4] = {0.55f, 0.50f, 0.50f, 0.55f};
+    TailCurve tailCurve = TailCurve::Even;  // default even; old presets decode Back
 };
 
 // Reverb tail range per type, milliseconds. Returns {min, max, default}.

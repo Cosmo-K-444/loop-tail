@@ -75,9 +75,14 @@ float fromPool(int16_t v) { return static_cast<float>(v) / 32767.0f; }
 
 // Feedback gain so a recirculating line decays about 60 dB in tailSeconds,
 // given one recirculation every periodSeconds.
-float decayGain(float periodSeconds, float tailSeconds) {
+float decayGain(float periodSeconds, float tailSeconds,
+                TailCurve curve = TailCurve::Back) {
     if (tailSeconds <= 0.001f) return 0.0f;
-    float g = ltPow10(-3.0f * periodSeconds / tailSeconds);
+    // Back is the original curve, kept exact for old presets.
+    // Even drops steadily through the tail; Front drops early.
+    const float shape = curve == TailCurve::Front ? 2.8f
+                        : curve == TailCurve::Even ? 1.6f : 1.0f;
+    float g = ltPow10(-3.0f * shape * periodSeconds / tailSeconds);
     return clampf(g, 0.0f, 0.98f);
 }
 
@@ -157,7 +162,7 @@ void Engine::precomputeGains() {
     for (int i = 0; i < kCombs; ++i) {
         const float period = combs_[i].size > 0
             ? static_cast<float>(combs_[i].size) / sampleRate_ : 0.0f;
-        combGain_[i] = decayGain(period, tailSeconds);
+        combGain_[i] = decayGain(period, tailSeconds, params_.tailCurve);
     }
     switch (reverbActiveType_) {
         case ReverbType::Room:    reverbDamp_ = 0.65f; reverbWetGain_ = 0.28f; break;
@@ -170,7 +175,8 @@ void Engine::precomputeGains() {
     reverbWetGain_ *= clampf(params_.tunePercent[(int)reverbActiveType_],
                              0.0f, 200.0f) * 0.01f;
     delayFeedback_ = decayGain(params_.delayTimeMs * 0.001f,
-                               params_.delayTailMs * 0.001f);
+                               params_.delayTailMs * 0.001f,
+                               params_.tailCurve);
 }
 
 void Engine::setParams(const Params& p) {

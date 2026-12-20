@@ -224,9 +224,17 @@ void screen_init(Screen &s, const char *title)
         } else if (cs >= 0) {
             int32_t choiceCount = 0;
             choices_for(i, choiceCount);
+            float choiceDef = kParams[i].def;
+            if (i == P_RECORD_MODE) {
+                int mode = 0, fadeSel = 0, tailCurve = 2;
+                float strengths[4];
+                fold::decode_rec_mode(choiceDef, mode, fadeSel, strengths,
+                                      tailCurve);
+                choiceDef = (float)mode;
+            }
             s.choice[cs].init(x, y, kParams[i].name, 0.0f,
                               (float)(choiceCount - 1),
-                              kParams[i].def, kParams[i].unit);
+                              choiceDef, kParams[i].unit);
             s.choice[cs].step(1.0f);
             s.form.add(&s.choice[cs], c->page);
         }
@@ -239,9 +247,9 @@ void screen_set(Screen &s, uint32_t index, float value)
     if (index >= P_COUNT) return;
     // Folded codes display as their base choice or toggle.
     if (index == P_RECORD_MODE) {
-        int mode = 0, fadeSel = 0;
+        int mode = 0, fadeSel = 0, tailCurve = 2;
         float strengths[4];
-        fold::decode_rec_mode(value, mode, fadeSel, strengths);
+        fold::decode_rec_mode(value, mode, fadeSel, strengths, tailCurve);
         value = (float)mode;
     } else if (index == P_DELAY_CHAR || index == P_REVERB_TYPE) {
         int choice = 0;

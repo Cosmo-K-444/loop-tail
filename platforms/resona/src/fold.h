@@ -5,7 +5,7 @@
 // Extra knobs therefore fold into existing stored values as exact
 // integer codes (float integers are exact below 2^24):
 //
-//   REC MODE    mode + FADE selection + 4 FADE strengths (5% steps)
+//   REC MODE    mode + FADE selection + strengths + TAIL CURVE
 //   DELAY CHAR  character + CLOUD level + SHIMMER level (5% steps)
 //   REVERB TYPE type + ROOM level + HALL level (5% steps)
 //   OCTAVE      octave + PLATE level + SPRING level (5% steps)
@@ -48,22 +48,31 @@ inline int quantize(float percent, int steps) {
 inline float dequantize_tune(int q) { return (float)q * 5.0f; }
 inline float dequantize_fade(int q) { return (float)q * 0.05f; }
 
-// REC MODE: code = 1000 + (packedFade * 10 + fadeSel * 2 + mode)
+// REC MODE new code = 3000000 + (((packedFade * 3 + curve) * 10)
+// + fadeSel * 2 + mode), curve 0 FRONT, 1 EVEN, 2 BACK.
+// Codes below 3000000 are older packing and decode curve BACK,
+// so old presets keep their original tail sound.
+constexpr int kRecCurveBase = 3000000;
 inline float encode_rec_mode(int mode, int fadeSel,
-                             const float fadeStrength[4]) {
+                             const float fadeStrength[4],
+                             int tailCurve = 1) {
     int packed = 0;
     for (int i = 3; i >= 0; --i)
         packed = packed * kFadeSteps + quantize(fadeStrength[i] * 100.0f,
                                                 kFadeSteps);
-    return (float)(kBase + packed * 10 + fadeSel * 2 + mode);
+    if (tailCurve < 0) tailCurve = 0;
+    if (tailCurve > 2) tailCurve = 2;
+    return (float)(kRecCurveBase + (packed * 3 + tailCurve) * 10 +
+                   fadeSel * 2 + mode);
 }
-// Returns false for an old-style value; strengths then stay default.
+// Returns false for an old-style value; strengths then stay default
+// and tail curve is BACK, the original sound.
 inline bool decode_rec_mode(float value, int& mode, int& fadeSel,
-                            float fadeStrength[4]) {
+                            float fadeStrength[4],
+                            int& tailCurve) {
     const int code = (int)(value + 0.5f);
+    tailCurve = 2;
     if (code < kBase) {
-        // Old style: value = fadeKnob * 2 + mode, knob zones select
-        // the fade type. Strengths take defaults.
         mode = code & 1;
         const int knob = code / 2;
         fadeSel = knob <= 4 ? 0 : knob <= 28 ? 1 : knob <= 52 ? 2
@@ -72,6 +81,19 @@ inline bool decode_rec_mode(float value, int& mode, int& fadeSel,
         return false;
     }
     int rest = code - kBase;
+    if (code >= kRecCurveBase) {
+        rest = code - kRecCurveBase;
+        mode = rest & 1;
+        fadeSel = (rest / 2) % 5;
+        int packedCurve = rest / 10;
+        tailCurve = packedCurve % 3;
+        int packed = packedCurve / 3;
+        for (int i = 0; i < 4; ++i) {
+            fadeStrength[i] = dequantize_fade(packed % kFadeSteps);
+            packed /= kFadeSteps;
+        }
+        return true;
+    }
     mode = rest & 1;
     fadeSel = (rest / 2) % 5;
     int packed = rest / 10;

@@ -28,7 +28,7 @@ enum Param : uint32_t {
 // name (12 characters at most), minimum, maximum, default, unit
 const resona_param kParams[P_COUNT] = {
     {"REC TIME", 0.5f, 8.0f, 2.0f, "s"},
-    {"REC MODE", 0.0f, 2000000.0f, 0.0f, ""},
+    {"REC MODE", 0.0f, 9000000.0f, 6195070.0f, ""},
     {"LOOP COUNT", 0.0f, 16.0f, 4.0f, ""},
     {"THRESHOLD", -60.0f, -6.0f, -36.0f, "dB"},
     {"DELAY TIME", 1.0f, 2100000.0f, 400.0f, "ms"},

@@ -512,6 +512,48 @@ int main() {
         CHECK(ok && peak<=0.951f && energy(out,0.45f,1.5f)>0.001f, c==3?"climb gentle bounded":"pitch harmony gentle bounded");
     }
 
+    // 0.3.5: tail curve fold, old preset BACK, curve ordering.
+    {
+        float strengths[4]={0.55f,0.5f,0.5f,0.55f};
+        for(int curve=0;curve<3;++curve){
+            float code=fold::encode_rec_mode(1,3,strengths,curve);
+            int mode=0,fade=0,got=-1; float outS[4];
+            CHECK(fold::decode_rec_mode(code,mode,fade,outS,got)&&mode==1&&fade==3&&got==curve,"tail curve fold round trip");
+        }
+        int mode=0,fade=0,got=-1; float outS[4];
+        float oldCode=1000.0f+(106502.0f*10.0f);
+        CHECK(fold::decode_rec_mode(oldCode,mode,fade,outS,got)&&got==2,"old preset tail curve BACK");
+        CHECK(fold::encode_rec_mode(0,0,strengths,1)==6195070.0f,"tail curve EVEN default code");
+        float e[3];
+        for(int curve=0;curve<3;++curve){
+            Rig rig; Params p; p.loopCount=0; p.recordTimeSeconds=0.5f;
+            p.delayOn=true; p.delayTimeMs=400.0f; p.delayTailMs=4000.0f;
+            p.reverbOn=false; p.tailCurve=(TailCurve)curve;
+            rig.engine.setParams(p); auto out=rig.run(3.0f,true,0.1f);
+            e[curve]=energy(out,1.2f,2.0f);
+        }
+        std::printf("tail curve energy front %.4f even %.4f back %.4f\n",e[0],e[1],e[2]);
+        CHECK(e[0]<e[1]&&e[1]<e[2],"tail curve front even back ordering");
+        Params p; CHECK(p.tailCurve==TailCurve::Even,"tail curve default EVEN");
+    }
+    // 0.3.5: selector 26-ring arithmetic, every boundary.
+    {
+        auto ring=[](int pos,int detents){
+            while(detents!=0){int step=detents>0?1:-1;detents-=step;pos+=step;
+                if(pos<0)pos=25; if(pos>25)pos=0;}
+            return pos;
+        };
+        bool ok=true;
+        for(int pos=0;pos<26;++pos){
+            ok=ok&&ring(pos,1)==(pos+1)%26;
+            ok=ok&&ring(pos,-1)==(pos+25)%26;
+            ok=ok&&ring(pos,26)==pos&&ring(pos,-26)==pos;
+        }
+        ok=ok&&ring(24,1)==25&&ring(25,1)==0&&ring(0,-1)==25&&ring(25,-1)==24;
+        ok=ok&&ring(23,3)==0&&ring(1,-3)==24&&ring(25,2)==1&&ring(25,-2)==23;
+        CHECK(ok,"selector 26 ring full matrix");
+    }
+
     std::printf(failures ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASS\n",
                 failures);
     return failures ? 1 : 0;

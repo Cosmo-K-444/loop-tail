@@ -48,8 +48,12 @@ void apply_param(State *st, uint32_t index, float value)
     switch (index) {
         case P_RECORD_TIME: p.recordTimeSeconds = value; break;
         case P_RECORD_MODE: {
-            int mode = 0, fadeSel = 0;
-            fold::decode_rec_mode(value, mode, fadeSel, p.fadeStrength);
+            int mode = 0, fadeSel = 0, tailCurve = 2;
+            fold::decode_rec_mode(value, mode, fadeSel, p.fadeStrength,
+                                  tailCurve);
+            p.tailCurve = tailCurve == 0 ? TailCurve::Front
+                          : tailCurve == 1 ? TailCurve::Even
+                                           : TailCurve::Back;
             p.recordMode = mode ? RecordMode::Auto : RecordMode::Fixed;
             p.loopFade = (LoopFade)fadeSel;
             p.loopFadeAmount = fadeSel > 0 ? p.fadeStrength[fadeSel - 1] : 0.0f;
@@ -211,7 +215,7 @@ float get_param(const void *s, uint32_t index)
 
 const resona_module kModule = {
     RESONA_MODULE_ABI, sizeof(resona_module),
-    "org.looptail.resona", "Loop+Tail", "0.3.4",
+    "org.looptail.resona", "Loop+Tail", "0.3.5",
     RESONA_LAYOUT_MONO, RESONA_RATE_48000,
     sizeof(State), P_COUNT, kParams, kParamExt,
     init, reset, set_param, process, ui_draw, on_event, get_param,
