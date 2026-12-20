@@ -6,12 +6,10 @@ Status:
 - Design only. Nothing is built. Building starts only on an explicit go-ahead for that exact build.
 - A simpler looper plus delay plus reverb pedal on the LIVTRA Resona Box.
 - Resona version is a sound module only, inside the factory app. A Box App is a future expansion.
-- Separate from GoodMood. GoodMood stays paused and untouched.
 - Name: **Loop+Tail**.
 
 ## The idea
 
-- Reference: Lowtide LOOP+TAIL mode.
 - Core behaviour: records for x seconds (set via knob), and loops x times (set via knob), once loop finishes, delay for x (knob) ms and/or reverb for x (knob) ms and fades to silence.
 - One finite gesture per layer: record, loop a set number of times, delay and/or reverb tail, fade to silence.
 - Not an infinite looper. Every gesture ends by itself.
@@ -52,7 +50,7 @@ DELAY page:
    - TAPE: repeats darken each time.
    - CLEAN: repeats identical, only quieter as the tail fades.
    - ANALOG: darker, slight pitch wobble.
-   - PITCH: repeats shift pitch in GoodMood Clock steps, pitch and speed together. Each repeat steps one step further. Direction up/down selectable, active only in PITCH position.
+   - PITCH: repeats shift pitch in stepped engine-rate steps, pitch and speed together. Each repeat steps one step further. Direction up/down selectable, active only in PITCH position.
 
 REVERB page:
 
@@ -119,12 +117,12 @@ Engine (the module itself):
 
 ## Memory, measured on the Box
 
-Reported by the Box during the GoodMood install, 14 Dec 2026:
+Reported by the Box with a reference module installed, 14 Dec 2026:
 
-- PSRAM total 3,766 KiB, about 3.7 MB. Free with GoodMood running: 2,671 KiB.
-- Fast RAM 489 KiB usable plus 32 KiB reserved. Free with GoodMood: 305 KiB.
-- Code space 128 KiB. GoodMood used 12 KiB.
-- Audio load with GoodMood: 22.4 percent of the 80 percent budget.
+- PSRAM total 3,766 KiB, about 3.7 MB. Free with the reference module running: 2,671 KiB.
+- Fast RAM 489 KiB usable plus 32 KiB reserved. Free with the reference module: 305 KiB.
+- Code space 128 KiB. The reference module used 12 KiB.
+- Audio load with the reference module: 22.4 percent of the 80 percent budget.
 - Platform audio: 48 kHz mono in and out. The whole design is mono.
 - 16 second mono pool at 16-bit compact storage: about 1.5 MB. Fits PSRAM with room for delay and reverb lines.
 - Final pool size verified on the real Box at build time. If the Box refuses the target, the largest fitting size is reported plainly for a decision. Nothing silently shrunk.
